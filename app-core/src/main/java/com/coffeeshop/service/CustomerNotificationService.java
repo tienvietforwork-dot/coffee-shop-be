@@ -8,6 +8,7 @@ import com.coffeeshop.entity.enums.OrderStatus;
 import com.coffeeshop.entity.enums.OrderType;
 import com.coffeeshop.exception.BadRequestException;
 import com.coffeeshop.exception.ResourceNotFoundException;
+import com.coffeeshop.integration.email.EmailGateway;
 import com.coffeeshop.integration.esms.EsmsGateway;
 import com.coffeeshop.repository.NotificationMessageRepository;
 import com.coffeeshop.repository.NotificationTemplateRepository;
@@ -40,10 +41,12 @@ import java.util.Map;
 public class CustomerNotificationService {
 
     private static final int MAX_ATTEMPTS = 3;
+    private static final String EMAIL = "EMAIL";
 
     private final NotificationTemplateRepository templateRepository;
     private final NotificationMessageRepository messageRepository;
     private final EsmsGateway gateway;
+    private final EmailGateway emailGateway;
     private final ObjectMapper json;
 
     @Value("${app.public-site-url:http://localhost:5173}")
@@ -67,9 +70,20 @@ public class CustomerNotificationService {
         String requestId = order.getOrderCode() + "-" + code;
         if (messageRepository.existsByRequestId(requestId)) return;
         Map<String, String> params = params(order, to);
-        messageRepository.save(NotificationMessage.builder().order(order).templateCode(code).phone(intl(order.getCustomer().getPhone()))
+        String phone = intl(order.getCustomer().getPhone());
+        messageRepository.save(NotificationMessage.builder().order(order).templateCode(code).phone(phone)
                 .status("PENDING").requestId(requestId).params(write(params)).content(render(t.getSmsContent(), params))
                 .createdAt(LocalDateTime.now()).build());
+        // email (miễn phí): cùng nội dung nhưng giữ dấu tiếng Việt, khi khách có email và mẫu bật email
+        String email = order.getCustomer().getEmail();
+        if (t.isEmailEnabled() && email != null && !email.isBlank()) {
+            Map<String, String> ep = new LinkedHashMap<>(params);
+            ep.put("amount", NumberFormat.getInstance(new Locale("vi", "VN")).format(order.getTotalAmount()) + "đ");
+            ep.put("status", accentedStatus(to));
+            messageRepository.save(NotificationMessage.builder().order(order).templateCode(code).phone(phone).email(email.trim())
+                    .channel(EMAIL).status("PENDING").requestId(requestId + "-" + EMAIL).params(write(ep))
+                    .content(fill(t.getSmsContent(), ep)).createdAt(LocalDateTime.now()).build());
+        }
     }
 
     @Scheduled(fixedDelayString = "${app.notify.send-ms:10000}", initialDelay = 20_000)
@@ -78,9 +92,26 @@ public class CustomerNotificationService {
         int sent = 0;
         for (NotificationMessage m : messageRepository.findQueued(MAX_ATTEMPTS)) {
             NotificationTemplate t = templateRepository.findById(m.getTemplateCode()).orElse(null);
-            if (t == null || !t.isEnabled()) {
+            if (t == null || !t.isEnabled() || (m.getEmail() != null && !t.isEmailEnabled())) {
                 m.setStatus("FAILED");
-                m.setError("Mẫu tin đã tắt");
+                m.setError(t != null && t.isEnabled() ? "Mẫu tin đã tắt gửi email" : "Mẫu tin đã tắt");
+                continue;
+            }
+            if (m.getEmail() != null) {
+                String subject = t.getName() + " · đơn " + (m.getOrder() == null ? "" : m.getOrder().getOrderCode());
+                EmailGateway.Result r = emailGateway.send(m.getEmail(), subject, m.getContent(), read(m.getParams()).get("link"),
+                        m.getRequestId() + (m.getAttempts() > 0 ? "-" + m.getAttempts() : ""));
+                m.setAttempts(m.getAttempts() + 1);
+                if (r.accepted()) {
+                    m.setStatus("SENT");
+                    m.setProviderRef(r.providerRef() == null ? null : r.providerRef().substring(0, Math.min(60, r.providerRef().length())));
+                    m.setSentAt(LocalDateTime.now());
+                    m.setError(null);
+                    sent++;
+                } else {
+                    m.setError(r.error() == null ? "Lỗi gửi email" : r.error().substring(0, Math.min(500, r.error().length())));
+                    if (m.getAttempts() >= MAX_ATTEMPTS) m.setStatus("FAILED");
+                }
                 continue;
             }
             EsmsGateway.Result r = gateway.send(m.getPhone(), t.getZnsTemplateId(), read(m.getParams()), m.getContent(), t.isSmsFallback(),
@@ -120,7 +151,8 @@ public class CustomerNotificationService {
     }
 
     @Transactional
-    public NotificationTemplate updateTemplate(String code, Boolean enabled, String znsTemplateId, String smsContent, Boolean smsFallback) {
+    public NotificationTemplate updateTemplate(String code, Boolean enabled, String znsTemplateId, String smsContent, Boolean smsFallback,
+                                               Boolean emailEnabled) {
         NotificationTemplate t = templateRepository.findById(code).orElseThrow(() -> new ResourceNotFoundException("Không có mẫu tin: " + code));
         if (smsContent != null) {
             if (smsContent.isBlank()) throw new BadRequestException("Nội dung SMS không được trống");
@@ -131,6 +163,7 @@ public class CustomerNotificationService {
         if (enabled != null) t.setEnabled(enabled);
         if (znsTemplateId != null) t.setZnsTemplateId(znsTemplateId.isBlank() ? null : znsTemplateId.trim());
         if (smsFallback != null) t.setSmsFallback(smsFallback);
+        if (emailEnabled != null) t.setEmailEnabled(emailEnabled);
         t.setUpdatedBy(CurrentUser.username());
         return t;
     }
@@ -175,9 +208,25 @@ public class CustomerNotificationService {
 
     /** {customer_name}, {order_code}… replaced; SMS brandname text goes without accents */
     private static String render(String template, Map<String, String> params) {
+        return java.text.Normalizer.normalize(fill(template, params), java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "").replace('đ', 'd').replace('Đ', 'D');
+    }
+
+    /** chỉ điền biến, giữ nguyên dấu (email) */
+    private static String fill(String template, Map<String, String> params) {
         String s = template;
         for (var e : params.entrySet()) s = s.replace("{" + e.getKey() + "}", e.getValue());
-        return java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "").replace('đ', 'd').replace('Đ', 'D');
+        return s;
+    }
+
+    private static String accentedStatus(OrderStatus to) {
+        return switch (to) {
+            case CONFIRMED -> "Đã xác nhận";
+            case PREPARING -> "Đang pha chế";
+            case READY -> "Sẵn sàng";
+            case DELIVERING -> "Đang giao";
+            case COMPLETED -> "Hoàn tất";
+            default -> "Đã hủy";
+        };
     }
 
     /** 0912… → 84912… as eSMS / Zalo expect */

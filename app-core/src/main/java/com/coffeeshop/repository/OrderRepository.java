@@ -62,4 +62,33 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
               and ((o.orderedAt >= :from and o.orderedAt < :to) or (o.pickupTime >= :from and o.pickupTime < :to))
             """)
     BigDecimal revenueBetween(LocalDateTime from, LocalDateTime to);
+
+    /** [tableId, số đơn, doanh thu đơn đã hoàn tất] của các đơn tại bàn đặt trong khoảng — cho màn Bàn & mã QR */
+    @Query("""
+            select o.table.id, count(o),
+                   coalesce(sum(case when o.status = com.coffeeshop.entity.enums.OrderStatus.COMPLETED then o.totalAmount end), 0)
+            from Order o
+            where o.table is not null and o.orderedAt >= :from and o.orderedAt < :to
+            group by o.table.id""")
+    List<Object[]> tableStatsBetween(LocalDateTime from, LocalDateTime to);
+
+    /**
+     * [orderId, tableId, orderedAt, status, totalAmount, lúc thu tiền muộn nhất] của đơn tại bàn (không tính hủy / từ chối)
+     * đặt trong khoảng — cho thống kê lượt khách. Chỉ lấy cột cần (không nạp entity) để nhanh với nhiều đơn.
+     */
+    @Query("""
+            select o.id, o.table.id, o.orderedAt, o.status, o.totalAmount,
+                   (select max(p.paidAt) from Payment p where p.order = o and p.status = com.coffeeshop.entity.enums.PaymentStatus.PAID)
+            from Order o
+            where o.table is not null and o.orderedAt >= :from and o.orderedAt < :to
+              and o.status not in (com.coffeeshop.entity.enums.OrderStatus.CANCELLED, com.coffeeshop.entity.enums.OrderStatus.REJECTED)
+            order by o.orderedAt""")
+    List<Object[]> tableOrderRowsBetween(LocalDateTime from, LocalDateTime to);
+
+    /** [staffId, số đơn] nhân viên đã xử lý trong khoảng — cho màn Nhân viên */
+    @Query("""
+            select o.staff.id, count(o) from Order o
+            where o.staff is not null and o.orderedAt >= :from and o.orderedAt < :to
+            group by o.staff.id""")
+    List<Object[]> countByStaffBetween(LocalDateTime from, LocalDateTime to);
 }
