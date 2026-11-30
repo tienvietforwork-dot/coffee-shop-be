@@ -6,6 +6,7 @@ import com.coffeeshop.dto.response.MenuResponse;
 import com.coffeeshop.dto.response.OrderResponse;
 import com.coffeeshop.entity.ChatMessage;
 import com.coffeeshop.entity.ChatbotFaq;
+import com.coffeeshop.entity.ChatbotFaqSuggestion;
 import com.coffeeshop.entity.Customer;
 import com.coffeeshop.entity.enums.OrderStatus;
 import com.coffeeshop.exception.BadRequestException;
@@ -18,6 +19,7 @@ import com.coffeeshop.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -49,6 +51,7 @@ public class ChatbotService {
     private final ClaudeChatGateway ai;
     private final ChatMessageRepository messageRepository;
     private final ChatbotFaqRepository faqRepository;
+    private final com.coffeeshop.repository.ChatbotFaqSuggestionRepository suggestionRepository;
     private final CustomerRepository customerRepository;
     private final CoffeeService coffeeService;
     private final OrderService orderService;
@@ -330,7 +333,7 @@ public class ChatbotService {
                 .map(c -> new CoffeeCard(c.id(), c.name(), c.imageUrl(), c.price(), c.salePrice(), c.available())).toList();
         OrderCard order = null;
         if (m.getOrderCode() != null) order = lookupOrder(m.getOrderCode()).card;
-        return new ChatItem(m.getId(), m.getRole(), m.getContent(), m.getSource(), m.getCreatedAt(), coffees, order);
+        return new ChatItem(m.getId(), m.getRole(), m.getContent(), m.getSource(), m.getCreatedAt(), coffees, order, m.getRating());
     }
 
     private static String newSession() {
@@ -470,13 +473,142 @@ public class ChatbotService {
         List<Count> byHour = new ArrayList<>();
         for (int h = 0; h < 24; h++) byHour.add(new Count(h + "h", hours[h]));
 
+        // chuyển đổi: câu trả lời có gợi ý món → khách thêm vào giỏ → giỏ đó thành đơn (đơn không hủy)
+        List<ChatMessage> suggested = bots.stream().filter(m -> m.getCoffeeIds() != null && !m.getCoffeeIds().isBlank()).toList();
+        List<ChatMessage> added = suggested.stream().filter(ChatMessage::isAddedToCart).toList();
+        Set<String> carts = added.stream().map(ChatMessage::getCartCode).filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<String> ordered = carts.isEmpty() ? Set.of() : new HashSet<>(messageRepository.orderedCartCodes(carts));
+        long orderedMsgs = added.stream().filter(m -> m.getCartCode() != null && ordered.contains(m.getCartCode())).count();
+
         return new Stats(ai.enabled() ? "AI" : "FAQ", ai.props().getModel(),
                 msgs.stream().map(ChatMessage::getSessionCode).distinct().count(), users.size(), bots.size(), bySource,
                 bots.isEmpty() ? 0 : Math.round((bots.size() - fallback) * 1000.0 / bots.size()) / 10.0,
                 bots.stream().filter(ChatMessage::isFlagged).count(),
                 bots.stream().mapToLong(m -> com.coffeeshop.dto.response.ChatbotDtos.ids(m.getCoffeeIds()).size()).sum(),
                 bots.stream().filter(m -> m.getOrderCode() != null).count(),
+                bots.stream().filter(m -> m.getRating() != null && m.getRating() > 0).count(),
+                bots.stream().filter(m -> m.getRating() != null && m.getRating() < 0).count(),
+                suggested.size(), added.size(), orderedMsgs,
+                suggested.isEmpty() ? 0 : Math.round(orderedMsgs * 1000.0 / suggested.size()) / 10.0,
                 in, out, Math.round((in * PRICE_IN + out * PRICE_OUT) / 1_000_000 * 10000) / 10000.0,
                 topFaqs, topQuestions, byHour);
+    }
+
+    // ---- khách đánh giá / thêm món từ chat --------------------------------------------------------
+
+    private ChatMessage botMessageOf(String sessionCode, Long id) {
+        ChatMessage m = messageRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tin: " + id));
+        if (!"BOT".equals(m.getRole()) || sessionCode == null || !sessionCode.equals(m.getSessionCode())) {
+            throw new BadRequestException("Tin không thuộc cuộc chat này");
+        }
+        return m;
+    }
+
+    /** khách 👍 / 👎 câu trả lời; 👎 đưa câu hỏi vào danh sách gợi ý FAQ ở lần chạy job tới */
+    @Transactional
+    public void rate(Long id, RatingRequest r) {
+        ChatMessage m = botMessageOf(r.sessionCode(), id);
+        if (r.rating() != null && r.rating() != 1 && r.rating() != -1) throw new BadRequestException("Đánh giá không hợp lệ");
+        m.setRating(r.rating());
+    }
+
+    @Transactional
+    public void addedToCart(Long id, AddedRequest r) {
+        ChatMessage m = botMessageOf(r.sessionCode(), id);
+        m.setAddedToCart(true);
+        if (r.cartCode() != null && r.cartCode().matches("[A-Za-z0-9-]{8,40}")) m.setCartCode(r.cartCode());
+    }
+
+    // ---- gợi ý câu hỏi thường gặp (job đêm) ----------------------------------------------------------
+
+    @Transactional(readOnly = true)
+    public List<SuggestionResponse> faqSuggestions() {
+        return suggestionRepository.findByStatusOrderByAskCountDescLastAskedDesc("PENDING").stream().map(SuggestionResponse::from).toList();
+    }
+
+    /** thêm gợi ý thành câu hỏi thường gặp (quản lý nhập câu trả lời) */
+    @Transactional
+    public FaqResponse acceptSuggestion(Long id, FaqRequest r) {
+        ChatbotFaqSuggestion s = suggestionRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy gợi ý: " + id));
+        FaqResponse faq = saveFaq(null, new FaqRequest(r.question() == null || r.question().isBlank() ? s.getQuestion() : r.question(),
+                r.answer(), r.keywords(), r.category(), true, r.sortOrder()));
+        s.setStatus("ADDED");
+        s.setFaqId(faq.id());
+        return faq;
+    }
+
+    @Transactional
+    public void ignoreSuggestion(Long id) {
+        suggestionRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy gợi ý: " + id)).setStatus("IGNORED");
+    }
+
+    /**
+     * Job đêm (2:15): gom câu khách hỏi trong {@code days} ngày gần nhất mà bot trả lời "chưa hiểu", bị quản lý đánh dấu sai
+     * hoặc khách 👎 thành danh sách gợi ý (câu giống nhau gộp một, đếm số lần hỏi); dọn hội thoại cũ hơn hạn lưu.
+     */
+    @Scheduled(cron = "${app.chatbot.job-cron:0 15 2 * * *}")
+    @Transactional
+    public JobResult nightlyJob() {
+        return runJob(7);
+    }
+
+    @Transactional
+    public JobResult runJob(int days) {
+        List<ChatMessage> msgs = messageRepository.findByCreatedAtBetweenOrderByIdAsc(LocalDate.now().minusDays(days).atStartOfDay(), LocalDateTime.now());
+        Map<String, List<ChatMessage>> bySession = msgs.stream().collect(Collectors.groupingBy(ChatMessage::getSessionCode, LinkedHashMap::new, Collectors.toList()));
+        int created = 0, updated = 0;
+        for (List<ChatMessage> conv : bySession.values()) {
+            for (int i = 0; i + 1 < conv.size(); i++) {
+                ChatMessage q = conv.get(i), a = conv.get(i + 1);
+                if (!"USER".equals(q.getRole()) || !"BOT".equals(a.getRole())) continue;
+                String reason = "FALLBACK".equals(a.getSource()) ? "FALLBACK" : a.isFlagged() ? "FLAGGED"
+                        : a.getRating() != null && a.getRating() < 0 ? "DISLIKED" : null;
+                if (reason == null) continue;
+                String key = fold(q.getContent());
+                if (key.length() < 3) continue;
+                key = key.substring(0, Math.min(500, key.length()));
+                var existing = suggestionRepository.findByQuestionKey(key);
+                if (existing.isPresent()) {
+                    ChatbotFaqSuggestion s = existing.get();
+                    // mỗi câu hỏi chỉ đếm một lần dù job chạy lại
+                    if (!q.getCreatedAt().isAfter(s.getLastAsked())) continue;
+                    s.setAskCount(s.getAskCount() + 1);
+                    s.setLastAsked(q.getCreatedAt());
+                    if ("IGNORED".equals(s.getStatus()) && s.getAskCount() >= 3) s.setStatus("PENDING"); // hỏi lại nhiều: đưa lại
+                    updated++;
+                } else {
+                    suggestionRepository.save(ChatbotFaqSuggestion.builder().question(q.getContent().substring(0, Math.min(500, q.getContent().length())))
+                            .questionKey(key).askCount(1).reason(reason).firstAsked(q.getCreatedAt()).lastAsked(q.getCreatedAt())
+                            .status("PENDING").build());
+                    created++;
+                }
+            }
+        }
+        int deleted = messageRepository.softDeleteBefore(LocalDate.now().minusDays(ai.props().getRetentionDays()).atStartOfDay());
+        log.info("Chatbot job: {} gợi ý mới, {} cập nhật, {} tin cũ đã dọn", created, updated, deleted);
+        return new JobResult(created, updated, deleted);
+    }
+
+    // ---- xuất Excel ---------------------------------------------------------------------------------
+
+    /** các tin trong khoảng ngày kèm tên khách — cho file Excel lịch sử hội thoại */
+    @Transactional(readOnly = true)
+    public List<Object[]> exportRows(LocalDate from, LocalDate to) {
+        List<ChatMessage> msgs = messageRepository.findByCreatedAtBetweenOrderByIdAsc(from.atStartOfDay(), to.plusDays(1).atStartOfDay());
+        Set<Long> ids = msgs.stream().map(ChatMessage::getCustomerId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, String> names = customerRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(Customer::getId, c -> c.getFullName() == null ? c.getPhone() : c.getFullName()));
+        Map<String, Integer> sessionNo = new LinkedHashMap<>();
+        List<Object[]> rows = new ArrayList<>();
+        for (ChatMessage m : msgs) {
+            int no = sessionNo.computeIfAbsent(m.getSessionCode(), k -> sessionNo.size() + 1);
+            rows.add(new Object[]{m.getCreatedAt(), no, m.getCustomerId() == null ? "Khách vãng lai" : names.getOrDefault(m.getCustomerId(), ""),
+                    "USER".equals(m.getRole()) ? "Khách" : "Bot", m.getContent(),
+                    m.getSource() == null ? "" : m.getSource(),
+                    m.getRating() == null ? "" : m.getRating() > 0 ? "Hữu ích" : "Chưa hữu ích",
+                    m.isFlagged() ? "Sai" + (m.getFlagNote() == null ? "" : ": " + m.getFlagNote()) : "",
+                    m.isAddedToCart() ? "Có" : ""});
+        }
+        return rows;
     }
 }

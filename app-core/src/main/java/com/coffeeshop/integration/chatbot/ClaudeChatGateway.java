@@ -53,6 +53,8 @@ public class ClaudeChatGateway {
         private int maxMessagesPerHour = 40;
         /** số tin gần nhất gửi kèm làm ngữ cảnh */
         private int historyMessages = 10;
+        /** số ngày giữ lịch sử chat (job đêm dọn tin cũ hơn) */
+        private int retentionDays = 90;
     }
 
     public record Turn(boolean user, String text) {
