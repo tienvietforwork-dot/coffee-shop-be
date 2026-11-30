@@ -171,6 +171,10 @@ public class OrderService {
                 request.customerName(), request.addressId(), request.delivery(), request.pickupTime(),
                 request.paymentMethod(), false, request.voucherCode(), request.note(), List.of());
         Order order = place(draft);
+        // email khách nhập lúc đặt: lưu vào hồ sơ để nhận thông báo đơn qua email
+        if (order.getCustomer() != null && request.customerEmail() != null && !request.customerEmail().isBlank()) {
+            order.getCustomer().setEmail(request.customerEmail().trim());
+        }
         cart.setStatus(CartStatus.ORDERED);
         return OrderResponse.from(order);
     }

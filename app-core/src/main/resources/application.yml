@@ -12,6 +12,23 @@ spring:
     password: ${SPRING_DATASOURCE_PASSWORD:postgres}
     driver-class-name: org.postgresql.Driver
 
+  # SMTP cho email thông báo đơn (chỉ dùng khi MAIL_MODE=smtp). Gmail: smtp.gmail.com + mật khẩu ứng dụng
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+          connectiontimeout: 10000
+          timeout: 10000
+          writetimeout: 10000
+
   jpa:
     hibernate:
       # Schema is managed by hand directly on the shared Neon database via
@@ -80,6 +97,11 @@ app:
       secret-key: ${ESMS_SECRET_KEY:}
       brandname: ${ESMS_BRANDNAME:COFFEEHOLIC}
       oa-id: ${ZALO_OA_ID:}
+    # thông báo đơn qua email (miễn phí): simulated (mặc định, chỉ ghi nhật ký) | smtp (gửi thật qua spring.mail.*)
+    email:
+      mode: ${MAIL_MODE:simulated}
+      from: ${MAIL_FROM:${MAIL_USERNAME:no-reply@coffeeholic.vn}}
+      from-name: ${MAIL_FROM_NAME:Coffeeholic}
 
 management:
   endpoints:
