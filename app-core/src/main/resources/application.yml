@@ -117,6 +117,11 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    # Render chờ /actuator/health = UP mới coi là deploy xong: không để SMTP (email thông báo đơn, có thể chưa cấu hình
+    # hoặc Gmail chặn) làm cả app "DOWN" — lỗi gửi mail đã ghi ở nhật ký tin
+    mail:
+      enabled: false
 
 springdoc:
   default-produces-media-type: application/json   # application/json instead of */*
