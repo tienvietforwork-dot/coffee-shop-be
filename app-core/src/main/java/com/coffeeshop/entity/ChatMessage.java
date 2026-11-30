@@ -40,6 +40,14 @@ public class ChatMessage extends BaseEntity {
     private boolean flagged;
     @Column(name = "flag_note", length = 255)
     private String flagNote;
+    /** khách đánh giá: 1 = hữu ích, -1 = chưa hữu ích */
+    private Short rating;
+    /** khách đã bấm thêm món bot gợi ý vào giỏ */
+    @Column(name = "added_to_cart", nullable = false)
+    private boolean addedToCart;
+    /** giỏ (carts.session_code) nhận món — đối chiếu đơn đặt sau đó */
+    @Column(name = "cart_code", length = 40)
+    private String cartCode;
     @Column(name = "input_tokens")
     private Integer inputTokens;
     @Column(name = "output_tokens")
