@@ -102,6 +102,12 @@ app:
       mode: ${MAIL_MODE:simulated}
       from: ${MAIL_FROM:${MAIL_USERNAME:no-reply@coffeeholic.vn}}
       from-name: ${MAIL_FROM_NAME:Coffeeholic}
+  # chatbot khách: có ANTHROPIC_API_KEY thì dùng Claude, không có thì trả lời theo câu hỏi thường gặp (miễn phí)
+  chatbot:
+    api-key: ${ANTHROPIC_API_KEY:}
+    model: ${CHATBOT_MODEL:claude-haiku-5-5}
+    max-messages-per-hour: ${CHATBOT_MAX_PER_HOUR:40}
+    history-messages: 10
 
 management:
   endpoints:

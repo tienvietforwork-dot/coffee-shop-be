@@ -44,6 +44,7 @@ public final class Perm {
     public static final String USERS = "users";
     public static final String ROLES = "roles";
     public static final String ACCOUNT = "account";
+    public static final String CHATBOT = "chatbot";
 
     // ---- @PreAuthorize expressions ---------------------------------------
     public static final String CAN_DASHBOARD = "hasAuthority('dashboard')";
@@ -86,4 +87,5 @@ public final class Perm {
     public static final String CAN_READ_ROLES = "hasAnyAuthority('roles','users')";
     public static final String CAN_ROLES = "hasAuthority('roles')";
     public static final String CAN_ACCOUNT = "hasAuthority('account')";
+    public static final String CAN_CHATBOT = "hasAuthority('chatbot')";
 }
