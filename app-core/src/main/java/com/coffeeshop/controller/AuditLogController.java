@@ -31,10 +31,11 @@ public class AuditLogController {
                                       @RequestParam(required = false) String module,
                                       @RequestParam(defaultValue = "false") boolean failed,
                                       @RequestParam(required = false) String keyword,
+                                      @RequestParam(required = false) String entityId,
                                       @RequestParam(defaultValue = "0") int page,
                                       @RequestParam(defaultValue = "50") int size) {
         service.flush(); // show what was done a second ago too
-        Page<AuditLog> result = service.search(from, to, username, module, failed, keyword, page, size);
+        Page<AuditLog> result = service.search(from, to, username, module, failed, keyword, entityId, page, size);
         return Map.of("items", result.getContent(), "total", result.getTotalElements());
     }
 
@@ -51,12 +52,13 @@ public class AuditLogController {
                                         @RequestParam(required = false) String username,
                                         @RequestParam(required = false) String module,
                                         @RequestParam(defaultValue = "false") boolean failed,
-                                        @RequestParam(required = false) String keyword) {
+                                        @RequestParam(required = false) String keyword,
+                                        @RequestParam(required = false) String entityId) {
         service.flush();
         ExcelSheet x = new ExcelSheet("Nhat ky").title("NHẬT KÝ THAO TÁC")
                 .line("Từ " + from + " đến " + to)
                 .header("Thời gian", "Người thao tác", "Chức năng", "Thao tác", "Mã bản ghi", "Kết quả", "Đường dẫn", "IP", "Nội dung");
-        for (AuditLog a : service.search(from, to, username, module, failed, keyword, 0, 500).getContent()) {
+        for (AuditLog a : service.search(from, to, username, module, failed, keyword, entityId, 0, 500).getContent()) {
             x.row(a.getCreatedAt(), a.getUsername() == null ? "Khách" : a.getUsername(), a.getModule(), a.getAction(),
                     a.getEntityId(), a.getStatusCode() < 400 ? "Thành công" : "Lỗi " + a.getStatusCode(), a.getMethod() + " " + a.getPath(),
                     a.getIp(), a.getDetail());
