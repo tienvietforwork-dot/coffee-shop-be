@@ -78,6 +78,11 @@ app:
       return-url: ${VNPAY_RETURN_URL:http://localhost:5173/payment/result}
       public-api-base: ${PUBLIC_API_BASE:http://localhost:8080}
       expire-minutes: 15
+    # job tự hoàn lại khoản chờ hoàn tay khi VNPAY chỉ lỗi tạm thời (không phản hồi / mã 94, 99)
+    refund-retry:
+      scan-ms: 300000
+      gap-minutes: 10
+      max-attempts: 3
   delivery:
     # gợi ý địa chỉ + đo km: auto = Google (GOOGLE_MAPS_API_KEY) → Goong (GOONG_API_KEY) → OpenStreetMap miễn phí
     distance:
