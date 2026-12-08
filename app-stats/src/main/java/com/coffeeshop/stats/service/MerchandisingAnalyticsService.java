@@ -48,6 +48,7 @@ public class MerchandisingAnalyticsService {
             FROM product_bundles b LEFT JOIN order_bundle_sales s ON s.bundle_id=b.id
             LEFT JOIN orders o ON o.id=s.order_id AND o.status='COMPLETED' AND o.del_flag=false
               AND o.ordered_at>=:from AND o.ordered_at<:to
+            WHERE b.del_flag=false
             GROUP BY b.id,b.name ORDER BY units_sold DESC, b.id LIMIT 200
             """,p);
         var cross=query("""
