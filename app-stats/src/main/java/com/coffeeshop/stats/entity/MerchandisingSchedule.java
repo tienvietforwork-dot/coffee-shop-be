@@ -17,9 +17,13 @@ public class MerchandisingSchedule {
     @Column(nullable = false, length = 150)
     private String name;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "coffee_id", nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "coffee_id")
     private Coffee coffee;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "product_bundle_id")
+    private ProductBundle productBundle;
 
     @Column(nullable = false, length = 24)
     private String section = "FEATURED";

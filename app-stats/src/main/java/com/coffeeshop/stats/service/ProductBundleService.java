@@ -47,16 +47,34 @@ public class ProductBundleService {
     private final ProductBundleItemRepository bundleItemRepository;
     private final CoffeeRepository coffeeRepository;
     private final JdbcTemplate jdbc;
+    private final MerchandisingScheduleService scheduleService;
 
     @PersistenceContext
     private EntityManager entityManager;
+
+    private boolean isAvailableNow(ProductBundle bundle, LocalDateTime now) {
+        if (bundle.getStatus() != ProductBundleStatus.ACTIVE) return false;
+        if (bundle.getId() != null && scheduleService.hasBundleSchedule(bundle.getId())) {
+            return scheduleService.isBundleScheduledNow(bundle.getId(), now);
+        }
+        return bundle.isAvailableNow(now);
+    }
+
+    private ProductBundleResponse response(ProductBundle bundle, LocalDateTime now) {
+        ProductBundleResponse base = ProductBundleResponse.from(bundle, now);
+        boolean configured = bundle.getId() != null && scheduleService.hasBundleSchedule(bundle.getId());
+        boolean published = bundle.getId() != null && scheduleService.hasPublishedBundleSchedule(bundle.getId());
+        return new ProductBundleResponse(base.id(), base.name(), base.description(), base.imageId(), base.imageUrl(),
+                base.bundlePrice(), base.standalonePrice(), base.savingAmount(), base.startsAt(), base.endsAt(),
+                base.status(), configured, published, isAvailableNow(bundle, now), base.items());
+    }
 
     @Transactional(readOnly = true)
     public List<ProductBundleResponse> findAll() {
         LocalDateTime now = ShopTime.now();
         return bundleRepository.findAllByOrderByStatusAscNameAsc()
                 .stream()
-                .map(bundle -> ProductBundleResponse.from(bundle, now))
+                .map(bundle -> response(bundle, now))
                 .toList();
     }
 
@@ -65,19 +83,19 @@ public class ProductBundleService {
         LocalDateTime now = ShopTime.now();
         Set<String> seenConfigurations = new HashSet<>();
         return bundleRepository.findAllByOrderByStatusAscNameAsc().stream()
-                .filter(bundle -> bundle.isAvailableNow(now))
+                .filter(bundle -> isAvailableNow(bundle, now))
                 .filter(this::hasAtLeastTwoDifferentRequiredDrinks)
                 .filter(bundle -> bundle.getItems().stream().allMatch(item -> isSellableDrink(item.getCoffee())))
                 .filter(this::isPriceWithinStandaloneTotal)
                 // Keep one guest-facing entry for legacy duplicates, preferring the better price.
                 .sorted(Comparator.comparing(ProductBundle::getBundlePrice).thenComparing(ProductBundle::getId))
                 .filter(bundle -> seenConfigurations.add(configurationSignature(bundle)))
-                .map(bundle -> ProductBundleResponse.from(bundle, now)).toList();
+                .map(bundle -> response(bundle, now)).toList();
     }
 
     @Transactional(readOnly = true)
     public ProductBundleResponse findById(Long id) {
-        return ProductBundleResponse.from(getBundle(id), ShopTime.now());
+        return response(getBundle(id), ShopTime.now());
     }
 
     @Transactional
@@ -93,7 +111,7 @@ public class ProductBundleService {
         apply(bundle, request);
         replaceItems(bundle, request.items());
         validateMandatoryPrice(bundle);
-        return ProductBundleResponse.from(bundleRepository.save(bundle), ShopTime.now());
+        return response(bundleRepository.save(bundle), ShopTime.now());
     }
 
     @Transactional
@@ -112,7 +130,7 @@ public class ProductBundleService {
         apply(bundle, request);
         replaceItems(bundle, request.items());
         validateMandatoryPrice(bundle);
-        return ProductBundleResponse.from(bundle, ShopTime.now());
+        return response(bundle, ShopTime.now());
     }
 
     @Transactional
@@ -134,7 +152,7 @@ public class ProductBundleService {
         candidateComponents.add(componentKey(request.coffeeId(), request.quantity()));
         validateUniqueConfiguration(bundleId, candidateComponents);
         bundle.getItems().add(toItem(bundle, request));
-        return ProductBundleResponse.from(bundle, ShopTime.now());
+        return response(bundle, ShopTime.now());
     }
 
     @Transactional
@@ -154,7 +172,7 @@ public class ProductBundleService {
         candidateComponents.add(componentKey(request.coffeeId(), request.quantity()));
         validateUniqueConfiguration(bundleId, candidateComponents);
         applyItem(item, request);
-        return ProductBundleResponse.from(bundle, ShopTime.now());
+        return response(bundle, ShopTime.now());
     }
 
     @Transactional
@@ -169,7 +187,7 @@ public class ProductBundleService {
         validateUniqueConfiguration(bundleId, candidateComponents);
         item.softDelete();
         bundle.getItems().remove(item);
-        return ProductBundleResponse.from(bundle, ShopTime.now());
+        return response(bundle, ShopTime.now());
     }
 
     @Transactional
@@ -195,14 +213,14 @@ public class ProductBundleService {
                 .map(item -> componentKey(item.getCoffee().getId(), item.getQuantity())).toList());
         validateMandatoryPrice(bundle);
         bundle.setStatus(ProductBundleStatus.ACTIVE);
-        return ProductBundleResponse.from(bundle, ShopTime.now());
+        return response(bundle, ShopTime.now());
     }
 
     @Transactional
     public ProductBundleResponse pause(Long id) {
         ProductBundle bundle = getBundle(id);
         bundle.setStatus(ProductBundleStatus.PAUSED);
-        return ProductBundleResponse.from(bundle, ShopTime.now());
+        return response(bundle, ShopTime.now());
     }
 
     @Transactional

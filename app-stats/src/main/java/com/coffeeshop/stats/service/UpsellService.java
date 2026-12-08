@@ -352,11 +352,22 @@ public class UpsellService {
     // Danh sách quy tắc
     @Transactional(readOnly = true)
     public List<Map<String, Object>> list() {
+        List<UpsellRule> all = rules.findAllByOrderByPriorityDescIdDesc();
+        Set<Long> visibleRuleIds = new HashSet<>();
+        all.stream()
+                .filter(rule -> "ACTIVE".equals(rule.getStatus()))
+                .map(rule -> rule.getAnchorCoffee().getId())
+                .distinct()
+                .forEach(anchorId -> suggest(anchorId).forEach(suggestion -> {
+                    Object id = suggestion.get("id");
+                    if (id instanceof Number number) visibleRuleIds.add(number.longValue());
+                }));
 
-        return rules.findAllByOrderByPriorityDescIdDesc()
-                .stream()
-                .map(this::output)
-                .toList();
+        return all.stream().map(rule -> {
+            Map<String, Object> result = output(rule);
+            result.put("visibleNow", visibleRuleIds.contains(rule.getId()));
+            return result;
+        }).toList();
     }
 
     // Tạo quy tắc
