@@ -5,9 +5,13 @@ import com.coffeeshop.crm.dto.response.CustomerPortalInteractionResponse;
 import com.coffeeshop.crm.dto.response.CustomerPortalReadReceiptResponse;
 import com.coffeeshop.crm.dto.response.CustomerPortalInteractionReadReceiptResponse;
 import com.coffeeshop.crm.dto.request.CustomerFeedbackReplyRequest;
+import com.coffeeshop.crm.dto.request.CustomerPortalSurveyRequest;
+import com.coffeeshop.crm.dto.request.CrmReferralClaimRequest;
+import com.coffeeshop.crm.dto.response.FeedbackResponse;
 import com.coffeeshop.crm.dto.response.FeedbackResponseDto;
 import com.coffeeshop.crm.security.CrmPrincipal;
 import com.coffeeshop.crm.service.CustomerPortalService;
+import com.coffeeshop.crm.service.CrmCustomerProgramsService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +26,8 @@ import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/customer-portal")
@@ -29,6 +35,27 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Cổng thông tin khách hàng", description = "Khách chỉ xem phản hồi và tương tác thuộc hồ sơ đã liên kết với tài khoản")
 public class CustomerPortalController {
     private final CustomerPortalService customerPortalService;
+    private final CrmCustomerProgramsService customerProgramsService;
+
+    @GetMapping("/referrals/my-code")
+    @Operation(summary = "Lấy mã giới thiệu của khách hàng đang đăng nhập")
+    public ResponseEntity<Map<String, Object>> myReferralCode(Authentication authentication) {
+        return ResponseEntity.ok(customerProgramsService.myReferralCode(principal(authentication)));
+    }
+
+    @PostMapping("/referrals/claim")
+    @Operation(summary = "Nhập mã giới thiệu từ bạn bè")
+    public ResponseEntity<Map<String, Object>> claimReferral(Authentication authentication,
+            @Valid @RequestBody CrmReferralClaimRequest request) {
+        return ResponseEntity.status(org.springframework.http.HttpStatus.CREATED)
+                .body(customerProgramsService.claimReferral(principal(authentication), request.code()));
+    }
+
+    @GetMapping("/referrals/mine")
+    @Operation(summary = "Xem các lượt giới thiệu của khách hàng")
+    public ResponseEntity<List<Map<String, Object>>> myReferrals(Authentication authentication) {
+        return ResponseEntity.ok(customerProgramsService.myReferrals(principal(authentication)));
+    }
 
     @GetMapping("/feedbacks")
     @Operation(summary = "Khách xem góp ý của mình và nội dung nhân viên trả lời")
@@ -38,6 +65,14 @@ public class CustomerPortalController {
             @RequestParam(defaultValue = "20") int size) {
         validatePage(page, size);
         return ResponseEntity.ok(customerPortalService.feedbacks(principal(authentication), page, size));
+    }
+
+    @PostMapping("/feedbacks")
+    @Operation(summary = "Khách hàng đã đăng nhập gửi khảo sát trải nghiệm")
+    public ResponseEntity<FeedbackResponse> submitSurvey(Authentication authentication,
+            @Valid @RequestBody CustomerPortalSurveyRequest request) {
+        return ResponseEntity.status(org.springframework.http.HttpStatus.CREATED)
+                .body(FeedbackResponse.from(customerPortalService.submitSurvey(principal(authentication), request)));
     }
 
     @GetMapping("/interactions")

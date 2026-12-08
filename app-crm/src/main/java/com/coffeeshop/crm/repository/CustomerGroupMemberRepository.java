@@ -44,4 +44,10 @@ public interface CustomerGroupMemberRepository extends JpaRepository<CustomerGro
     @Query("update CustomerGroupMember m set m.delFlag=true, m.delUser='system', m.updatedAt=CURRENT_TIMESTAMP " +
             "where m.customerId=:customerId and m.delFlag=false")
     int softDeleteAllMembershipsForCustomer(@Param("customerId") Long customerId);
+
+    @Modifying
+    @Query("update CustomerGroupMember m set m.delFlag = true, m.delUser = 'system', m.updatedAt = CURRENT_TIMESTAMP " +
+            "where m.customerId = :customerId and m.delFlag = false and m.groupId in " +
+            "(select g.id from CustomerGroup g where g.classificationCode is not null)")
+    int softDeleteClassificationMembershipsForCustomer(@Param("customerId") Long customerId);
 }

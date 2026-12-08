@@ -44,6 +44,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/interactions/**").hasAnyAuthority("crm.interactions", "ROLE_ADMIN")
                         .requestMatchers("/api/v1/feedbacks/**").hasAnyAuthority("crm.feedbacks", "ROLE_ADMIN")
                         .requestMatchers("/api/v1/customer-groups/**").hasAnyAuthority("crm.groups", "ROLE_ADMIN")
+                        .requestMatchers("/api/v1/referrals/**").hasAnyAuthority("crm.groups", "ROLE_ADMIN")
                         .requestMatchers("/api/v1/insights/**").hasAnyAuthority("crm.insights", "ROLE_ADMIN")
                         .anyRequest().hasRole("ADMIN"))
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

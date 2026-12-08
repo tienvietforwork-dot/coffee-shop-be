@@ -5,6 +5,7 @@ import com.coffeeshop.crm.dto.response.CustomerPortalInteractionResponse;
 import com.coffeeshop.crm.dto.response.CustomerPortalReadReceiptResponse;
 import com.coffeeshop.crm.dto.response.CustomerPortalInteractionReadReceiptResponse;
 import com.coffeeshop.crm.dto.request.CustomerFeedbackReplyRequest;
+import com.coffeeshop.crm.dto.request.CustomerPortalSurveyRequest;
 import com.coffeeshop.crm.dto.response.FeedbackResponseDto;
 import com.coffeeshop.crm.entity.Feedback;
 import com.coffeeshop.crm.entity.FeedbackResponse;
@@ -94,6 +95,11 @@ public class CustomerPortalService {
     @Transactional
     public FeedbackResponseDto customerRespond(CrmPrincipal principal, Long feedbackId, CustomerFeedbackReplyRequest request) {
         return FeedbackResponseDto.from(feedbackService.customerRespond(principal, feedbackId, request));
+    }
+
+    @Transactional
+    public Feedback submitSurvey(CrmPrincipal principal, CustomerPortalSurveyRequest request) {
+        return feedbackService.createCustomerSurvey(principal, request);
     }
 
     private Long resolveCustomerId(CrmPrincipal principal) {
