@@ -64,86 +64,57 @@ class CustomerGroupServiceTest {
     }
 
     @Test
-    void recalculationAssignsCustomerOnlyToMoreSpecificMatchingGroup() {
+    void evaluationReplacesAutomaticMembersWithCurrentMatches() {
         ObjectMapper mapper = new ObjectMapper();
         CustomerGroup potential = automaticGroup(mapper, 1L, "Tiềm năng", 1);
-        CustomerGroup vip = automaticGroup(mapper, 2L, "VIP", 3);
-        CustomerGroup manualGroup = new CustomerGroup();
-        manualGroup.setId(3L);
-        manualGroup.setName("Nhóm thủ công");
-        manualGroup.setGroupType("MANUAL");
+        Customer existing = customer(99L);
+        Customer fresh = customer(100L);
         when(groupRepository.findById(1L)).thenReturn(Optional.of(potential));
-        when(groupRepository.findAllByDelFlagFalseOrderByNameAsc()).thenReturn(List.of(potential, vip, manualGroup));
-        when(memberRepository.findAllByDelFlagFalseAndIsManualTrueAndIsExcludedFalseOrderByAddedAtDescIdDesc()).thenReturn(List.of());
-        when(memberRepository.findAllByGroupIdInAndDelFlagFalseAndIsManualTrueAndIsExcludedTrue(List.of(1L, 2L))).thenReturn(List.of());
-        when(analyticsRepository.matchingCustomerIds(any(), any(), eq(1), any(), any(), any())).thenReturn(List.of(99L, 100L));
-        when(analyticsRepository.matchingCustomerIds(any(), any(), eq(3), any(), any(), any())).thenReturn(List.of(99L));
+        when(analyticsRepository.matchingCustomerIds(any(), any(), eq(1), any(), any(), any(), any())).thenReturn(List.of(99L, 100L));
+        when(customerRepository.findAllById(List.of(99L, 100L))).thenReturn(List.of(existing, fresh));
+        // #99 is still a (manual) member after automatic members are cleared, so it is not re-added.
+        when(memberRepository.existsByGroupIdAndCustomerIdAndDelFlagFalse(1L, 99L)).thenReturn(true);
+        when(memberRepository.existsByGroupIdAndCustomerIdAndDelFlagFalse(1L, 100L)).thenReturn(false);
 
-        CustomerGroupService service = serviceWith(mapper);
-        int result = service.evaluateAutomaticGroup(1L);
+        int result = serviceWith(mapper).evaluateAutomaticGroup(1L);
 
-        assertEquals(1, result, "Only customer #100 should remain in the broader potential group");
-        ArgumentCaptor<CustomerGroupMember> saved = ArgumentCaptor.forClass(CustomerGroupMember.class);
-        verify(memberRepository, org.mockito.Mockito.times(2)).save(saved.capture());
-        assertEquals(java.util.Set.of(100L, 99L), saved.getAllValues().stream().map(CustomerGroupMember::getCustomerId).collect(java.util.stream.Collectors.toSet()));
-        assertEquals(java.util.Set.of(1L, 2L), saved.getAllValues().stream().map(CustomerGroupMember::getGroupId).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(2, result);
         verify(memberRepository).softDeleteAutomaticMembers(1L);
-        verify(memberRepository).softDeleteAutomaticMembers(2L);
-    }
-
-    @Test
-    void manualExclusionFromVipFallsBackToOtherMatchingGroup() {
-        ObjectMapper mapper = new ObjectMapper();
-        CustomerGroup potential = automaticGroup(mapper, 1L, "Tiềm năng", 1);
-        CustomerGroup vip = automaticGroup(mapper, 2L, "VIP", 3);
-        CustomerGroupMember exclusion = new CustomerGroupMember();
-        exclusion.setGroupId(2L);
-        exclusion.setCustomerId(99L);
-        exclusion.setIsManual(true);
-        exclusion.setIsExcluded(true);
-        when(groupRepository.findById(1L)).thenReturn(Optional.of(potential));
-        when(groupRepository.findAllByDelFlagFalseOrderByNameAsc()).thenReturn(List.of(potential, vip));
-        when(memberRepository.findAllByDelFlagFalseAndIsManualTrueAndIsExcludedFalseOrderByAddedAtDescIdDesc()).thenReturn(List.of());
-        when(memberRepository.findAllByGroupIdInAndDelFlagFalseAndIsManualTrueAndIsExcludedTrue(List.of(1L, 2L))).thenReturn(List.of(exclusion));
-        when(analyticsRepository.matchingCustomerIds(any(), any(), any(), any(), any(), any())).thenReturn(List.of(99L));
-
-        serviceWith(mapper).evaluateAutomaticGroup(1L);
-
         ArgumentCaptor<CustomerGroupMember> saved = ArgumentCaptor.forClass(CustomerGroupMember.class);
         verify(memberRepository).save(saved.capture());
         assertEquals(1L, saved.getValue().getGroupId());
+        assertEquals(100L, saved.getValue().getCustomerId());
+        assertEquals(false, saved.getValue().getIsManual());
+        verify(groupRepository).save(potential);
     }
 
     @Test
-    void manualAssignmentMovesWhenCustomerQualifiesForAutomaticGroup() {
-        ObjectMapper mapper = new ObjectMapper();
-        CustomerGroup potential = automaticGroup(mapper, 1L, "Tiềm năng", 1);
-        CustomerGroup vip = automaticGroup(mapper, 2L, "VIP", 3);
+    void evaluationRejectsManualGroups() {
         CustomerGroup manualGroup = new CustomerGroup();
         manualGroup.setId(3L);
-        manualGroup.setName("Nhóm thủ công");
         manualGroup.setGroupType("MANUAL");
-        CustomerGroupMember manualAssignment = new CustomerGroupMember();
-        manualAssignment.setGroupId(3L);
-        manualAssignment.setCustomerId(99L);
-        manualAssignment.setIsManual(true);
-        manualAssignment.setIsExcluded(false);
-        when(groupRepository.findById(1L)).thenReturn(Optional.of(potential));
-        when(groupRepository.findAllByDelFlagFalseOrderByNameAsc()).thenReturn(List.of(potential, vip, manualGroup));
-        manualAssignment.setId(55L);
-        when(memberRepository.findAllByDelFlagFalseAndIsManualTrueAndIsExcludedFalseOrderByAddedAtDescIdDesc()).thenReturn(List.of(manualAssignment));
-        when(memberRepository.findAllByGroupIdInAndDelFlagFalseAndIsManualTrueAndIsExcludedTrue(List.of(1L, 2L))).thenReturn(List.of());
-        when(analyticsRepository.matchingCustomerIds(any(), any(), any(), any(), any(), any())).thenReturn(List.of(99L));
+        when(groupRepository.findById(3L)).thenReturn(Optional.of(manualGroup));
 
-        serviceWith(mapper).evaluateAutomaticGroup(1L);
+        assertThrows(IllegalArgumentException.class, () -> serviceWith(new ObjectMapper()).evaluateAutomaticGroup(3L));
+        verify(memberRepository, never()).softDeleteAutomaticMembers(any());
+    }
 
-        verify(memberRepository).softDeleteManualMembershipsForCustomer(99L);
+    @Test
+    void removingCustomerFromAutomaticGroupRecordsManualExclusion() {
+        ObjectMapper mapper = new ObjectMapper();
+        CustomerGroup vip = automaticGroup(mapper, 2L, "VIP", 3);
+        when(groupRepository.findById(2L)).thenReturn(Optional.of(vip));
+        when(customerRepository.findById(99L)).thenReturn(Optional.of(customer(99L)));
+        when(memberRepository.findByGroupIdAndCustomerIdAndDelFlagFalse(2L, 99L)).thenReturn(Optional.empty());
+
+        serviceWith(mapper).removeMember(2L, 99L);
+
         ArgumentCaptor<CustomerGroupMember> saved = ArgumentCaptor.forClass(CustomerGroupMember.class);
         verify(memberRepository).save(saved.capture());
-        assertEquals(1L, saved.getValue().getGroupId());
+        assertEquals(2L, saved.getValue().getGroupId());
         assertEquals(99L, saved.getValue().getCustomerId());
-        verify(memberRepository).softDeleteAutomaticMembers(1L);
-        verify(memberRepository).softDeleteAutomaticMembers(2L);
+        assertEquals(true, saved.getValue().getIsManual());
+        assertEquals(true, saved.getValue().getIsExcluded());
     }
 
     private CustomerGroupService serviceWith(ObjectMapper mapper) {
@@ -151,22 +122,45 @@ class CustomerGroupServiceTest {
     }
 
     @Test
-    void addingCustomerToNewGroupMovesThemOutOfPreviousGroups() {
+    void addingCustomerCreatesManualMembership() {
         CustomerGroup target = new CustomerGroup();
         target.setId(2L);
-        Customer customer = new Customer();
-        customer.setId(99L);
         when(groupRepository.findById(2L)).thenReturn(Optional.of(target));
-        when(customerRepository.findById(99L)).thenReturn(Optional.of(customer));
+        when(customerRepository.findById(99L)).thenReturn(Optional.of(customer(99L)));
+        when(memberRepository.findByGroupIdAndCustomerIdAndDelFlagFalse(2L, 99L)).thenReturn(Optional.empty());
         when(memberRepository.save(any(CustomerGroupMember.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        CustomerGroupMember moved = serviceWith(new ObjectMapper()).addMember(2L, 99L);
+        CustomerGroupMember added = serviceWith(new ObjectMapper()).addMember(2L, 99L);
 
-        verify(memberRepository).softDeleteAllMembershipsForCustomer(99L);
-        assertEquals(2L, moved.getGroupId());
-        assertEquals(99L, moved.getCustomerId());
-        assertEquals(true, moved.getIsManual());
-        assertEquals(false, moved.getIsExcluded());
+        assertEquals(2L, added.getGroupId());
+        assertEquals(99L, added.getCustomerId());
+        assertEquals(true, added.getIsManual());
+        assertEquals(false, added.getIsExcluded());
+    }
+
+    @Test
+    void addingPreviouslyExcludedCustomerReincludesThem() {
+        CustomerGroup target = new CustomerGroup();
+        target.setId(2L);
+        CustomerGroupMember excluded = new CustomerGroupMember();
+        excluded.setGroupId(2L);
+        excluded.setCustomerId(99L);
+        excluded.setIsManual(true);
+        excluded.setIsExcluded(true);
+        when(groupRepository.findById(2L)).thenReturn(Optional.of(target));
+        when(customerRepository.findById(99L)).thenReturn(Optional.of(customer(99L)));
+        when(memberRepository.findByGroupIdAndCustomerIdAndDelFlagFalse(2L, 99L)).thenReturn(Optional.of(excluded));
+
+        CustomerGroupMember result = serviceWith(new ObjectMapper()).addMember(2L, 99L);
+
+        assertEquals(false, result.getIsExcluded());
+        assertEquals(true, result.getIsManual());
+    }
+
+    private Customer customer(long id) {
+        Customer customer = new Customer();
+        customer.setId(id);
+        return customer;
     }
 
     private CustomerGroup automaticGroup(ObjectMapper mapper, long id, String name, int minOrders) {
