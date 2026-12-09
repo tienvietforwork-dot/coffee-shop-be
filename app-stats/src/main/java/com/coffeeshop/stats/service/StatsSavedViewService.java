@@ -34,7 +34,7 @@ public class StatsSavedViewService {
                        top_n AS "topN", created_at AS "createdAt", updated_at AS "updatedAt"
                 FROM public.stats_saved_views
                 WHERE del_flag = false AND created_by = :actor
-                  AND (:search IS NULL OR name ILIKE '%' || :search || '%')
+                  AND (CAST(:search AS text) IS NULL OR name ILIKE '%' || CAST(:search AS text) || '%')
                 ORDER BY updated_at DESC, id DESC
                 """, new MapSqlParameterSource().addValue("actor", actor()).addValue("search", search));
     }
