@@ -8,10 +8,14 @@ import com.coffeeshop.entity.Order;
 import com.coffeeshop.entity.OrderItem;
 import com.coffeeshop.entity.Recipe;
 import com.coffeeshop.entity.enums.CoffeeStatus;
+import com.coffeeshop.entity.enums.OrderStatus;
 import com.coffeeshop.exception.BadRequestException;
 import com.coffeeshop.repository.MaterialBatchMovementRepository;
 import com.coffeeshop.repository.MaterialBatchRepository;
+import com.coffeeshop.repository.MaterialRepository;
 import com.coffeeshop.repository.RecipeRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,7 +23,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,28 +37,77 @@ import java.util.stream.Collectors;
 /**
  * Số lượng nguyên liệu theo đơn, theo lô:
  * <ul>
- *   <li>đơn bắt đầu pha (xác nhận / đơn tại quầy) → trừ nguyên liệu theo công thức đang dùng × số ly,
+ *   <li>khách đặt đơn → giữ chỗ ({@link #reserve}): chưa trừ lô, chỉ kiểm tra số còn đặt được
+ *       = tồn − phần các đơn đang mở (chờ xác nhận / chờ pha, chưa trừ kho) đã giữ. Phần đã giữ tính lại từ chính
+ *       các đơn đó mỗi lần cần ({@link #reserved}), nên đơn hủy / từ chối / quá hạn thanh toán tự nhả;</li>
+ *   <li>đơn bắt đầu pha (chờ pha → đang pha / đơn tại quầy) → trừ nguyên liệu theo công thức đang dùng × số ly,
  *       lấy từ lô đang tiêu hao trước, thiếu thì lấy tiếp các lô hạn gần nhất; lô đang tiêu hao hết thì
  *       tự chuyển sang lô kế tiếp. Mỗi lần trừ ghi lại (CONSUME) để hủy đơn trả đúng về lô đã lấy;</li>
  *   <li>đơn đã trừ mà bị hủy / từ chối → cộng lại vào đúng các lô đó (RESTORE);</li>
- *   <li>sau mỗi thay đổi số lượng hoặc công thức: món không đủ nguyên liệu cho 1 ly tự "Hết món",
- *       đủ lại thì tự mở bán (chỉ các món do hệ thống tự đánh hết — {@link Coffee#isAutoSoldOut()}).</li>
+ *   <li>sau mỗi thay đổi số lượng, giữ chỗ hoặc công thức: món không đủ nguyên liệu còn đặt được cho 1 ly tự
+ *       "Hết món", đủ lại thì tự mở bán (chỉ các món do hệ thống tự đánh hết — {@link Coffee#isAutoSoldOut()}).</li>
  * </ul>
  * {@link Material#getQuantity()} luôn = tổng còn lại các lô. Món chưa có công thức không bị theo dõi.
+ * Mọi thay đổi số lượng khóa dòng nguyên liệu trước ({@link #lock}) để hai đơn đặt / pha cùng lúc không lấy trùng.
  */
 @Service
 @RequiredArgsConstructor
 public class StockService {
 
+    /** đơn còn giữ chỗ nguyên liệu (nếu chưa trừ kho) */
+    public static final Set<OrderStatus> HOLDING = EnumSet.of(OrderStatus.PENDING, OrderStatus.CONFIRMED);
+
     private final RecipeRepository recipeRepository;
+    private final MaterialRepository materialRepository;
     private final MaterialBatchRepository batchRepository;
     private final MaterialBatchMovementRepository movementRepository;
+    private final EntityManager entityManager;
+
+    /**
+     * Khóa dòng các nguyên liệu (SELECT … FOR UPDATE, theo thứ tự id để không deadlock) và đọc lại số lượng mới nhất.
+     * Giao dịch khác muốn giữ chỗ / trừ / cộng cùng nguyên liệu phải chờ giao dịch này xong.
+     */
+    public void lock(Collection<Material> materials) {
+        materials.stream().distinct().sorted(Comparator.comparing(Material::getId))
+                .forEach(m -> entityManager.refresh(m, LockModeType.PESSIMISTIC_WRITE));
+    }
+
+    /** materialId → số lượng các đơn đang mở đã giữ (bỏ qua đơn {@code excludeOrderId}, null = không bỏ). */
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> reserved(Long excludeOrderId) {
+        Map<Long, BigDecimal> out = new HashMap<>();
+        for (Object[] row : materialRepository.reservedByOpenOrders(HOLDING, excludeOrderId == null ? -1L : excludeOrderId)) {
+            out.put((Long) row[0], (BigDecimal) row[1]);
+        }
+        return out;
+    }
+
+    /**
+     * Khách đặt đơn: giữ chỗ nguyên liệu. Không đủ số còn đặt được (tồn − phần các đơn mở khác đã giữ) thì báo lỗi,
+     * cả giao dịch tạo đơn không được lưu. Đơn phải đã lưu (có id) để không tự trừ phần của chính nó.
+     */
+    @Transactional
+    public void reserve(Order order) {
+        Map<Material, BigDecimal> need = need(order.getItems());
+        lock(need.keySet());
+        Map<Long, BigDecimal> held = reserved(order.getId());
+        List<String> missing = new ArrayList<>();
+        need.forEach((m, q) -> {
+            BigDecimal available = m.getQuantity().subtract(held.getOrDefault(m.getId(), BigDecimal.ZERO)).max(BigDecimal.ZERO);
+            if (available.compareTo(q) < 0) {
+                missing.add("%s (cần %s %s, còn đặt được %s)".formatted(m.getName(), plain(q), m.getUnit(), plain(available)));
+            }
+        });
+        if (!missing.isEmpty()) throw new BadRequestException("Không đủ nguyên liệu: " + String.join("; ", missing));
+        refreshAvailability();
+    }
 
     /** Trừ nguyên liệu cho đơn; thiếu thì báo lỗi (cả giao dịch không được lưu). */
     @Transactional
     public void deduct(Order order) {
         if (order.isStockDeducted()) return;
         Map<Material, BigDecimal> need = need(order.getItems());
+        lock(need.keySet());
         List<String> missing = new ArrayList<>();
         need.forEach((m, q) -> {
             if (m.getQuantity().compareTo(q) < 0) {
@@ -63,15 +120,24 @@ public class StockService {
         refreshAvailability();
     }
 
-    /** Cộng lại nguyên liệu đã trừ (đơn hủy / từ chối sau khi đã bắt đầu pha) vào đúng các lô đã lấy. */
+    /**
+     * Đơn bị hủy / từ chối: đã trừ kho (đã bắt đầu pha) → cộng lại vào đúng các lô đã lấy; chưa trừ thì chỉ là
+     * nhả giữ chỗ (đơn đã hết "mở") → tính lại món nào mở bán lại được.
+     */
     @Transactional
     public void restore(Order order) {
-        if (!order.isStockDeducted()) return;
+        if (!order.isStockDeducted()) {
+            refreshAvailability();
+            return;
+        }
         List<MaterialBatchMovement> moves = order.getId() == null ? List.of() : movementRepository.findByOrder(order.getId());
         if (moves.isEmpty()) {
             // đơn trừ trước khi có lô: trả vào lô đang tiêu hao (hoặc lô hạn xa nhất) của nguyên liệu
-            need(order.getItems()).forEach((m, q) -> putBackLegacy(m, q, order.getId()));
+            Map<Material, BigDecimal> need = need(order.getItems());
+            lock(need.keySet());
+            need.forEach((m, q) -> putBackLegacy(m, q, order.getId()));
         } else {
+            lock(moves.stream().map(mv -> mv.getBatch().getMaterial()).toList());
             Map<MaterialBatch, BigDecimal> net = new LinkedHashMap<>();
             for (MaterialBatchMovement mv : moves) {
                 BigDecimal sign = switch (mv.getKind()) {
@@ -153,13 +219,16 @@ public class StockService {
         putBack(target, quantity, orderId);
     }
 
-    /** Tự "Hết món" / mở bán lại theo số lượng nguyên liệu hiện có. */
+    /** Tự "Hết món" / mở bán lại theo số nguyên liệu còn đặt được (tồn − phần các đơn đang mở đã giữ). */
     @Transactional
     public void refreshAvailability() {
+        Map<Long, BigDecimal> held = reserved(null);
         for (Recipe recipe : recipeRepository.findAllActiveWithMaterials()) {
             Coffee coffee = recipe.getCoffee();
             boolean enough = recipe.getMaterials().stream()
-                    .allMatch(rm -> rm.getMaterial().getQuantity().compareTo(rm.getQuantity()) >= 0);
+                    .allMatch(rm -> rm.getMaterial().getQuantity()
+                            .subtract(held.getOrDefault(rm.getMaterial().getId(), BigDecimal.ZERO))
+                            .compareTo(rm.getQuantity()) >= 0);
             if (!enough && coffee.getStatus() == CoffeeStatus.AVAILABLE) {
                 coffee.setStatus(CoffeeStatus.SOLD_OUT);
                 coffee.setAutoSoldOut(true);

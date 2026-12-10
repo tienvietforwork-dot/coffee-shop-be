@@ -54,6 +54,8 @@ public class MaterialBatchService {
         String day = received.format(DAY);
         String receiptCode = "PN%s-%02d".formatted(day, batchRepository.countByReceiptCodeStartingWith("PN" + day + "-") + 1);
         long seq = batchRepository.countByCodeStartingWith("L" + day + "-");
+        // khóa trước mọi nguyên liệu của phiếu (khóa đọc lại từ DB nên phải làm trước khi cộng số lượng)
+        stockService.lock(request.lines().stream().map(l -> material(l.materialId())).toList());
         List<MaterialBatch> created = new ArrayList<>();
         for (var line : request.lines()) {
             Material m = material(line.materialId());
@@ -101,6 +103,7 @@ public class MaterialBatchService {
             throw new BadRequestException("Lô %s chỉ còn %s %s".formatted(b.getCode(), StockService.plain(b.getRemaining()), b.getMaterial().getUnit()));
         }
         Material m = b.getMaterial();
+        stockService.lock(List.of(m));
         b.setRemaining(b.getRemaining().subtract(q));
         m.setQuantity(m.getQuantity().subtract(q));
         movementRepository.save(MaterialBatchMovement.builder().batch(b).kind(MaterialBatchMovement.DISPOSE)

@@ -280,6 +280,8 @@ public class OrderService {
             }
         }
         order = orderRepository.save(order);
+        // giữ chỗ nguyên liệu ngay lúc đặt: không đủ số còn đặt được thì không tạo đơn; món hết thì tự "Hết món"
+        stockService.reserve(order);
         if(d.cart()!=null) bundleCartService.saveSales(order.getId(),bundleCartService.purchases(d.cart()));
         else if(!d.purchases().isEmpty()) bundleCartService.saveSales(order.getId(),d.purchases());
         record(order, null, order.getStatus(), null);
