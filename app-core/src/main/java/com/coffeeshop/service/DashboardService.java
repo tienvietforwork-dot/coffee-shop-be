@@ -34,6 +34,7 @@ public class DashboardService {
     private final OrderItemRepository orderItemRepository;
     private final ShiftAssignmentRepository assignmentRepository;
     private final CashShiftService cashShiftService;
+    private final MaterialBatchService materialBatchService;
     private final EntityManager em;
 
     @Transactional(readOnly = true)
@@ -148,7 +149,9 @@ public class DashboardService {
         long notifications = em.createQuery("select count(m) from NotificationMessage m where m.status = 'FAILED' and m.createdAt >= :from", Long.class)
                 .setParameter("from", today).getSingleResult();
         long invoices = em.createQuery("select count(i) from Invoice i where i.status = 'FAILED'", Long.class).getSingleResult();
-        return new Alerts(soldOut, incidents, refunds, notifications, invoices);
+        var batches = materialBatchService.expiring();
+        long expired = batches.stream().filter(b -> "EXPIRED".equals(b.expiryStatus())).count();
+        return new Alerts(soldOut, incidents, refunds, notifications, invoices, batches.size() - expired, expired);
     }
 
     private List<TopCoffee> top(LocalDateTime from, LocalDateTime to) {

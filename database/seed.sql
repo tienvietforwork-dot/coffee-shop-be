@@ -136,8 +136,22 @@ INSERT INTO materials (name, unit) VALUES
  ('Sả cây', 'g'),
  ('Whipping cream', 'ml'),
  ('Muối', 'g');
--- số lượng mẫu ban đầu (đủ pha vài chục ly mỗi món)
-UPDATE materials SET quantity = CASE unit WHEN 'quả' THEN 60 WHEN 'g' THEN 5000 ELSE 10000 END;
+-- đơn vị tính dùng chung
+INSERT INTO units (name) VALUES ('g'), ('kg'), ('ml'), ('l'), ('quả'), ('gói'), ('hộp'), ('chai');
+-- quy cách đóng gói mẫu: túi 1 kg / hộp 1 lít / khay 30 quả
+INSERT INTO material_packages (material_id, name, size)
+SELECT id, CASE unit WHEN 'quả' THEN 'Khay 30 quả' WHEN 'g' THEN 'Túi 1kg' ELSE 'Hộp 1 lít' END,
+       CASE unit WHEN 'quả' THEN 30 ELSE 1000 END
+FROM materials;
+-- lô mẫu ban đầu (đủ pha vài chục ly mỗi món): 2 khay trứng / 5 túi / 10 hộp, hạn khác nhau để thấy cảnh báo
+INSERT INTO material_batches (code, receipt_code, material_id, package_id, package_name, package_size, package_count,
+                              quantity, remaining, expiry_date, received_date, note)
+SELECT 'L-SEED-' || m.id, 'PN-SEED', m.id, p.id, p.name, p.size, n.cnt, p.size * n.cnt, p.size * n.cnt,
+       CURRENT_DATE + CASE m.unit WHEN 'quả' THEN 5 WHEN 'ml' THEN 10 ELSE 180 END, CURRENT_DATE, 'Dữ liệu mẫu'
+FROM materials m JOIN material_packages p ON p.material_id = m.id
+CROSS JOIN LATERAL (SELECT CASE m.unit WHEN 'quả' THEN 2 WHEN 'g' THEN 5 ELSE 10 END AS cnt) n;
+UPDATE materials m SET quantity = b.remaining, consuming_batch_id = b.id
+FROM material_batches b WHERE b.material_id = m.id;
 
 INSERT INTO recipes (coffee_id, brew_method, version, brew_time_min, description, is_active)
 SELECT c.id, v.bm, 1, v.t, v.d, TRUE FROM (VALUES

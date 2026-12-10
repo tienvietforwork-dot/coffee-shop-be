@@ -51,7 +51,8 @@ public record DashboardResponse(
     public record Staffing(long scheduled, long working, long late, long absent, List<String> workingNames) {
     }
 
+    /** expiringBatches / expiredBatches: lô nguyên liệu còn hàng sắp hết hạn (theo số ngày cảnh báo từng nguyên liệu) / đã quá hạn */
     public record Alerts(List<String> soldOutCoffees, long openIncidents, long refundPending, long failedNotifications,
-                         long failedInvoices) {
+                         long failedInvoices, long expiringBatches, long expiredBatches) {
     }
 }
