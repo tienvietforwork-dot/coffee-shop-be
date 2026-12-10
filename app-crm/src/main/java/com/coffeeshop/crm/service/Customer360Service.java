@@ -54,6 +54,7 @@ public class Customer360Service {
     private final CustomerAnalyticsRepository analyticsRepository;
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final CustomerAuditService auditService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -92,7 +93,9 @@ public class Customer360Service {
         customer.setDateOfBirth(request.getDateOfBirth());
         customer.setGender(request.getGender());
         customer.setDescription(request.getDescription());
-        return customerRepository.save(customer);
+        Customer saved = customerRepository.save(customer);
+        auditService.record(saved.getId(), "PROFILE_CREATED", "CRM_CUSTOMER_360", Map.of());
+        return saved;
     }
 
     @Transactional
@@ -123,6 +126,7 @@ public class Customer360Service {
             } catch (Exception e) {
                 throw new IllegalStateException("Không lưu được lịch sử thay đổi hồ sơ", e);
             }
+            auditService.record(id, "PROFILE_UPDATED", "CRM_CUSTOMER_360", Map.of("before", before, "after", after));
         }
         return saved;
     }
@@ -196,7 +200,9 @@ public class Customer360Service {
                 String description = optionalCell(row, column(columns, "description", "mo ta", "mô tả"));
                 if (description != null && description.length() > 10000) throw new IllegalArgumentException("Mô tả tối đa 10.000 ký tự");
                 c.setDescription(description);
-                customerRepository.save(c); imported++;
+                Customer saved = customerRepository.save(c);
+                auditService.record(saved.getId(), "PROFILE_IMPORTED", "CRM_CUSTOMER_CSV", Map.of("row", rowIndex + 1));
+                imported++;
             } catch (Exception e) {
                 Map<String, Object> issue = new LinkedHashMap<>(); issue.put("row", rowIndex + 1);
                 issue.put("message", e.getMessage() == null ? "Dữ liệu không hợp lệ" : e.getMessage()); errors.add(issue);
@@ -354,6 +360,8 @@ public class Customer360Service {
         duplicate.setDelUser(null);
         customerRepository.save(primary);
         customerRepository.save(duplicate);
+        auditService.recordMany(List.of(primaryCustomerId, duplicateCustomerId), "CUSTOMER_MERGED", "CRM_CUSTOMER_360",
+                Map.of("primaryCustomerId", primaryCustomerId, "mergedCustomerId", duplicateCustomerId));
     }
 
     private long count(String sql, Long customerId) {

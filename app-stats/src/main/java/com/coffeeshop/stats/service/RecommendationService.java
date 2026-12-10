@@ -46,7 +46,14 @@ public class RecommendationService {
         m.put("addToCart",events.countByRuleIdAndEventType(r.getId(),"ADD_TO_CART"));
         return m;
     }
-    @Transactional(readOnly=true) public List<Map<String,Object>> list(){return rules.findAllByOrderByPriorityDescIdDesc().stream().map(this::describe).toList();}
+    @Transactional(readOnly=true) public List<Map<String,Object>> list(){
+        List<RecommendationRule> all=rules.findAllByOrderByPriorityDescIdDesc();
+        Set<Long> visibleRuleIds=new HashSet<>();
+        all.stream().filter(rule->"ACTIVE".equals(rule.getStatus()))
+                .map(rule->rule.getAnchorCoffee().getId()).distinct()
+                .forEach(anchorId->recommend(anchorId,4,false).forEach(item->visibleRuleIds.add(((Number)item.get("ruleId")).longValue())));
+        return all.stream().map(rule->{Map<String,Object> result=describe(rule);result.put("visibleNow",visibleRuleIds.contains(rule.getId()));return result;}).toList();
+    }
     @Transactional public Map<String,Object> create(Input v){validate(v);RecommendationRule r=new RecommendationRule();apply(r,v);return describe(rules.saveAndFlush(r));}
     @Transactional public Map<String,Object> update(Long id,Input v){RecommendationRule r=require(id);if("ACTIVE".equals(r.getStatus()))throw bad("Tạm dừng quy tắc trước khi sửa");validate(v);apply(r,v);return describe(rules.saveAndFlush(r));}
     @Transactional public Map<String,Object> status(Long id,String status){if(!List.of("ACTIVE","PAUSED").contains(status))throw bad("Trạng thái không hợp lệ");RecommendationRule r=require(id);r.setStatus(status);r.setUpdatedAt(LocalDateTime.now());return describe(rules.saveAndFlush(r));}

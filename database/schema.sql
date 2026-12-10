@@ -317,7 +317,6 @@ CREATE TABLE customer_group_members (
     del_user   VARCHAR(50)
 );
 CREATE UNIQUE INDEX uq_customer_group_members ON customer_group_members (group_id, customer_id) WHERE NOT del_flag;
-CREATE UNIQUE INDEX uq_customer_group_members_one_active_group ON customer_group_members (customer_id) WHERE del_flag = FALSE AND is_excluded = FALSE;
 CREATE INDEX idx_cgm_customer ON customer_group_members (customer_id);
 
 CREATE TABLE interactions (

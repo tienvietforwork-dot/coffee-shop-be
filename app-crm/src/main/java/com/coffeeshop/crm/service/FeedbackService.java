@@ -7,6 +7,8 @@ import com.coffeeshop.crm.dto.request.FeedbackResponseRequest;
 import com.coffeeshop.crm.dto.request.FeedbackApprovalRequest;
 import com.coffeeshop.crm.dto.request.FeedbackUpdateRequest;
 import com.coffeeshop.crm.dto.request.PublicFeedbackRequest;
+import com.coffeeshop.crm.dto.request.FeedbackSlaRequest;
+import com.coffeeshop.crm.dto.request.CustomerPortalSurveyRequest;
 import com.coffeeshop.crm.entity.Customer;
 import com.coffeeshop.crm.entity.Feedback;
 import com.coffeeshop.crm.entity.FeedbackResponse;
@@ -108,6 +110,32 @@ public class FeedbackService {
             } catch (Exception e) {
                 throw new IllegalStateException("Không lưu được câu trả lời khảo sát", e);
             }
+        }
+        return feedback;
+    }
+
+    @Transactional
+    public Feedback createCustomerSurvey(CrmPrincipal principal, CustomerPortalSurveyRequest request) {
+        Long customerId = resolveCustomerId(principal);
+        FeedbackRequest feedbackRequest = new FeedbackRequest();
+        feedbackRequest.setCustomerId(customerId);
+        feedbackRequest.setTopic("Khảo sát trải nghiệm");
+        feedbackRequest.setContent(request.content() == null || request.content().isBlank()
+                ? "Khảo sát trải nghiệm: hài lòng " + request.satisfactionScore()
+                    + "/5, điểm giới thiệu " + request.recommendationScore() + "/10."
+                : request.content().trim());
+        feedbackRequest.setSentiment(request.satisfactionScore() <= 2 ? "NEGATIVE"
+                : request.satisfactionScore() == 3 ? "NEUTRAL" : "POSITIVE");
+        Feedback feedback = create(feedbackRequest);
+        try {
+            jdbcTemplate.update("""
+                    insert into customer_surveys (feedback_id, customer_id, question, answer, recommendation_score, satisfaction_score)
+                    values (?, ?, ?, ?, ?, ?)
+                    """, feedback.getId(), customerId, "Mức độ hài lòng và lý do trải nghiệm",
+                    objectMapper.writeValueAsString(request.surveyChoices() == null ? List.of() : request.surveyChoices()),
+                    request.recommendationScore(), request.satisfactionScore());
+        } catch (Exception e) {
+            throw new IllegalStateException("Không lưu được câu trả lời khảo sát", e);
         }
         return feedback;
     }
@@ -256,6 +284,96 @@ public class FeedbackService {
         String sql = "select n.id, n.feedback_id as \"feedbackId\", f.customer_id as \"customerId\", c.full_name as \"customerName\", n.notification_type as \"type\", n.message, n.created_at as \"createdAt\", n.read_at as \"readAt\" from crm_manager_notifications n join feedbacks f on f.id=n.feedback_id join customers c on c.id=f.customer_id where n.del_flag = false and f.del_flag = false "
                 + (unreadOnly ? "and n.read_at is null " : "") + "order by n.created_at desc limit 200";
         return jdbcTemplate.queryForList(sql);
+    }
+
+    @Transactional(readOnly = true)
+    public java.util.Map<String, Object> feedbackSlaSettings() {
+        return jdbcTemplate.queryForMap("select max_resolution_hours as \"maxResolutionHours\" from feedback_sla_settings where issue_type = 'DEFAULT'");
+    }
+
+    @Transactional
+    public void saveFeedbackSla(FeedbackSlaRequest request) {
+        jdbcTemplate.update("""
+                insert into feedback_sla_settings (issue_type, max_resolution_hours, updated_at)
+                values (?, ?, current_timestamp)
+                on conflict (issue_type) do update set max_resolution_hours = excluded.max_resolution_hours, updated_at = current_timestamp
+                """, "DEFAULT", request.maxResolutionHours());
+    }
+
+    @Transactional(readOnly = true)
+    public List<java.util.Map<String, Object>> overdueFeedbacks() {
+        return jdbcTemplate.queryForList("""
+                select f.id as \"feedbackId\", f.customer_id as \"customerId\", c.full_name as \"customerName\",
+                       c.phone as \"customerPhone\", f.issue_type as \"issueType\", f.status,
+                       f.created_at as \"createdAt\",
+                       ceil(extract(epoch from (current_timestamp - f.created_at)) / 3600)::int as \"elapsedHours\",
+                       d.max_resolution_hours as \"maxResolutionHours\"
+                from feedbacks f
+                join customers c on c.id = f.customer_id
+                cross join feedback_sla_settings d
+                where f.del_flag = false and c.del_flag = false
+                  and f.status not in ('RESOLVED', 'CLOSED')
+                  and d.issue_type = 'DEFAULT'
+                  and f.created_at + make_interval(hours => d.max_resolution_hours) < current_timestamp
+                order by f.created_at asc
+                limit 200
+                """);
+    }
+
+    @Transactional
+    public int escalateOverdueBySla() {
+        List<Long> ids = jdbcTemplate.queryForList("""
+                select f.id from feedbacks f cross join feedback_sla_settings d
+                where f.del_flag = false and f.status not in ('RESOLVED', 'CLOSED', 'ESCALATED')
+                  and coalesce(f.escalated, false) = false and d.issue_type = 'DEFAULT'
+                  and f.created_at + make_interval(hours => d.max_resolution_hours) < current_timestamp
+                order by f.created_at asc limit 500
+                """, Long.class);
+        int escalatedCount = 0;
+        for (Long id : ids) {
+            List<java.util.Map<String, Object>> updated = jdbcTemplate.queryForList("""
+                    update feedbacks f
+                    set status = 'ESCALATED', escalated = true, approval_status = 'NOT_REQUIRED',
+                        approval_note = 'Tự động chuyển cấp theo thời hạn SLA', approved_by = 'SYSTEM_SLA',
+                        approved_at = current_timestamp
+                    from feedback_sla_settings d
+                    where f.id = ? and f.del_flag = false and f.status not in ('RESOLVED', 'CLOSED', 'ESCALATED')
+                      and coalesce(f.escalated, false) = false and d.issue_type = 'DEFAULT'
+                      and f.created_at + make_interval(hours => d.max_resolution_hours) < current_timestamp
+                    returning f.id, f.customer_id
+                    """, id);
+            if (updated.isEmpty()) continue;
+            var row = updated.get(0);
+            jdbcTemplate.update("""
+                    insert into crm_manager_notifications(feedback_id, notification_type, message)
+                    values (?, 'SLA_OVERDUE', ?)
+                    on conflict (feedback_id, notification_type) do nothing
+                    """, id, "Phản hồi #" + id + " đã quá thời hạn SLA và được tự động chuyển cấp.");
+            escalatedCount++;
+        }
+        return escalatedCount;
+    }
+
+    @Transactional(readOnly = true)
+    public List<java.util.Map<String, Object>> feedbackSlaReport() {
+        return jdbcTemplate.queryForList("""
+                select f.staff_id as \"staffId\", coalesce(st.full_name, 'Chưa phân công') as \"staffName\",
+                       coalesce(f.issue_type, 'OTHER') as \"issueType\", count(*) as \"totalCases\",
+                       count(*) filter (where f.status in ('RESOLVED', 'CLOSED')) as \"closedCases\",
+                       count(*) filter (where
+                           (f.closed_at is not null and f.closed_at - f.created_at > make_interval(hours => d.max_resolution_hours))
+                           or (f.closed_at is null and f.status not in ('RESOLVED', 'CLOSED')
+                               and current_timestamp - f.created_at > make_interval(hours => d.max_resolution_hours))) as \"overdueCases\",
+                       round((avg(extract(epoch from (f.closed_at - f.created_at)) / 3600)
+                           filter (where f.closed_at is not null))::numeric, 1) as \"avgResolutionHours\"
+                from feedbacks f
+                cross join feedback_sla_settings d
+                left join staff st on st.id = f.staff_id
+                where f.del_flag = false and d.issue_type = 'DEFAULT'
+                  and f.created_at >= current_timestamp - interval '30 days'
+                group by f.staff_id, st.full_name, coalesce(f.issue_type, 'OTHER')
+                order by \"overdueCases\" desc, \"totalCases\" desc, \"staffName\"
+                """);
     }
 
     @Transactional

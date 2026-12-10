@@ -88,9 +88,6 @@ SET del_flag = TRUE, del_user = 'system', updated_at = CURRENT_TIMESTAMP
 FROM ranked_members ranked
 WHERE gm.id = ranked.id AND ranked.membership_rank > 1;
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_customer_group_members_one_active_group
-    ON customer_group_members (customer_id)
-    WHERE del_flag = FALSE AND is_excluded = FALSE;
 UPDATE customer_groups
 SET criteria_rule = criteria_rule - 'priority'
 WHERE criteria_rule IS NOT NULL AND criteria_rule ? 'priority';

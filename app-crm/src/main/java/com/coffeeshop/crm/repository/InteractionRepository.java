@@ -16,6 +16,22 @@ public interface InteractionRepository extends JpaRepository<Interaction, Long> 
     java.util.Optional<Interaction> findByIdAndCustomerIdAndVisibleToCustomerTrueAndDelFlagFalse(Long id, Long customerId);
     Page<Interaction> findAllByDelFlagFalseOrderByOccurredAtDesc(Pageable pageable);
 
+    @Query("select i from Interaction i where i.delFlag = false " +
+            "and (:customerId is null or i.customerId = :customerId) " +
+            "and (:status is null or i.status = :status) " +
+            "and (:channel is null or i.channel = :channel) " +
+            "and i.occurredAt >= :fromDate " +
+            "and i.occurredAt < :toDate " +
+            "and (:searchText = '' or lower(coalesce(i.content, '')) like :searchPattern " +
+            "or lower(coalesce(i.note, '')) like :searchPattern " +
+            "or exists (select c.id from Customer c where c.id = i.customerId and " +
+            "(lower(coalesce(c.fullName, '')) like :searchPattern or lower(c.phone) like :searchPattern))) " +
+            "order by i.occurredAt desc")
+    Page<Interaction> search(@Param("customerId") Long customerId, @Param("status") String status,
+                             @Param("channel") String channel, @Param("fromDate") java.time.LocalDateTime fromDate,
+                             @Param("toDate") java.time.LocalDateTime toDate, @Param("searchText") String searchText,
+                             @Param("searchPattern") String searchPattern, Pageable pageable);
+
     @Query("select i from Interaction i where i.customerId = :customerId and i.delFlag = false and i.occurredAt >= :fromDate order by i.occurredAt desc")
     Page<Interaction> findForCustomerSince(@Param("customerId") Long customerId,
                                            @Param("fromDate") java.time.LocalDateTime fromDate,
