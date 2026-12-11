@@ -88,6 +88,10 @@ class IncidentHandlingFlowTest {
         return s.isEmpty() ? null : json.readTree(s);
     }
 
+    private static String randomPhone() {
+        return "09" + String.format("%08d", java.util.concurrent.ThreadLocalRandom.current().nextInt(100_000_000));
+    }
+
     private BigDecimal remaining() {
         return batchRepository.findById(lot).orElseThrow().getRemaining();
     }
@@ -202,7 +206,7 @@ class IncidentHandlingFlowTest {
 
     @Test
     void noShowKeepsMaterialsAsWasteExcludesRevenueAndForcesPrepayAfterLimit() throws Exception {
-        String phone = "09" + String.valueOf(System.nanoTime()).substring(5, 13);
+        String phone = randomPhone();
         BigDecimal before = revenueToday();
 
         long first = madeButNotCollected(phone);
@@ -230,7 +234,7 @@ class IncidentHandlingFlowTest {
         assertThat(call(get("/api/customers/lookup").param("phone", phone)).get("noShowCount").asLong()).isEqualTo(2);
 
         // đơn chưa pha thì không đánh dấu bùng được (hủy như thường)
-        JsonNode pending = json.readTree(checkout("09" + String.valueOf(System.nanoTime()).substring(5, 13))
+        JsonNode pending = json.readTree(checkout(randomPhone())
                 .getContentAsString(StandardCharsets.UTF_8));
         assertThat(raw(body(post("/api/orders/" + pending.get("id").asLong() + "/no-show"), Map.of("reason", "x"))).getStatus())
                 .isEqualTo(400);
