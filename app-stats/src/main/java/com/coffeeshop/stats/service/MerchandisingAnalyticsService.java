@@ -24,7 +24,7 @@ public class MerchandisingAnalyticsService {
                 .addValue("to", to.plusDays(1).atStartOfDay());
     }
     private List<Map<String,Object>> query(String sql, MapSqlParameterSource params) {
-        return jdbc.queryForList(sql, params);
+        return jdbc.queryForList(RevenueSql.expand(sql), params);
     }
     public Map<String,Object> report(LocalDate from, LocalDate to) {
         var p=period(from,to);
@@ -77,10 +77,10 @@ public class MerchandisingAnalyticsService {
             GROUP BY r.id,r.name ORDER BY impressions DESC,r.id
             """,p);
         var orders=query("""
-            SELECT COUNT(*)::bigint AS orders, COALESCE(SUM(total_amount),0) AS revenue,
-              COALESCE(ROUND(AVG(total_amount)),0) AS aov
-            FROM orders WHERE status='COMPLETED' AND del_flag=false
-              AND ordered_at>=:from AND ordered_at<:to
+            SELECT COUNT(*) FILTER (WHERE o.status='COMPLETED')::bigint AS orders, COALESCE(SUM(net_paid(o)),0) AS revenue,
+              COALESCE(ROUND(AVG(net_paid(o)) FILTER (WHERE o.status='COMPLETED')),0) AS aov
+            FROM orders o WHERE o.status IN ('COMPLETED','NO_SHOW') AND o.del_flag=false
+              AND o.ordered_at>=:from AND o.ordered_at<:to
             """,p);
         Map<String,Object> result=new LinkedHashMap<>();
         result.put("from",from.toString()); result.put("to",to.toString());
