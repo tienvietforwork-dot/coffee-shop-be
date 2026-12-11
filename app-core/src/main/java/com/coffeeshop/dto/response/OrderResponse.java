@@ -17,7 +17,7 @@ import java.util.List;
  * {@code brewStartAt}: giờ phải bắt đầu pha (đơn hẹn giờ: giờ hẹn − pha − chạy xe; còn lại: lúc đặt) — chỉ có ở
  * danh sách điều phối, null ở chỗ khác.
  */
-public record OrderResponse(Long id, String orderCode, OrderStatus status, OrderType orderType, OrderChannel channel,
+public record OrderResponse(Long id, String orderCode, Integer dailyNo, OrderStatus status, OrderType orderType, OrderChannel channel,
                             Long customerId, String customerName, String customerPhone,
                             Long tableId, String tableNo, Long staffId, String staffName, String promotionName,
                             BigDecimal subtotal, BigDecimal itemDiscount, BigDecimal promotionDiscount,
@@ -32,7 +32,7 @@ public record OrderResponse(Long id, String orderCode, OrderStatus status, Order
     }
 
     public OrderResponse withBrewStartAt(LocalDateTime at) {
-        return new OrderResponse(id, orderCode, status, orderType, channel, customerId, customerName, customerPhone,
+        return new OrderResponse(id, orderCode, dailyNo, status, orderType, channel, customerId, customerName, customerPhone,
                 tableId, tableNo, staffId, staffName, promotionName, subtotal, itemDiscount, promotionDiscount,
                 voucherCode, voucherDiscount, discountAmount, shippingFee, totalAmount, note, cancelReason,
                 pickupTime, orderedAt, paid, items, payments, shipment, at);
@@ -54,7 +54,7 @@ public record OrderResponse(Long id, String orderCode, OrderStatus status, Order
                 .map(i -> i.listPrice().subtract(i.unitPrice()).max(BigDecimal.ZERO).multiply(BigDecimal.valueOf(i.quantity())))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal voucherDiscount = o.getVoucherDiscount() == null ? BigDecimal.ZERO : o.getVoucherDiscount();
-        return new OrderResponse(o.getId(), o.getOrderCode(), o.getStatus(), o.getOrderType(), o.getChannel(),
+        return new OrderResponse(o.getId(), o.getOrderCode(), o.getDailyNo(), o.getStatus(), o.getOrderType(), o.getChannel(),
                 customer == null ? null : customer.getId(),
                 customer == null ? null : customer.getFullName(),
                 customer == null ? null : customer.getPhone(),

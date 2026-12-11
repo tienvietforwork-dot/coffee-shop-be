@@ -21,6 +21,8 @@ public class MaterialBatchMovement extends BaseEntity {
     public static final String CONSUME = "CONSUME";
     public static final String RESTORE = "RESTORE";
     public static final String DISPOSE = "DISPOSE";
+    /** hao hụt do sự cố: đồ đã pha mà khách bùng, làm đổ / làm sai phải làm lại */
+    public static final String WASTE = "WASTE";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

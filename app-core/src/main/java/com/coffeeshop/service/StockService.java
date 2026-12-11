@@ -44,6 +44,8 @@ import java.util.stream.Collectors;
  *       lấy từ lô đang tiêu hao trước, thiếu thì lấy tiếp các lô hạn gần nhất; lô đang tiêu hao hết thì
  *       tự chuyển sang lô kế tiếp. Mỗi lần trừ ghi lại (CONSUME) để hủy đơn trả đúng về lô đã lấy;</li>
  *   <li>đơn đã trừ mà bị hủy / từ chối → cộng lại vào đúng các lô đó (RESTORE);</li>
+ *   <li>sự cố: khách bùng (đồ đã pha) → phần đã trừ không trả về lô mà ghi hao hụt (WASTE); làm đổ / làm sai phải
+ *       làm lại → trừ thêm nguyên liệu cho ly làm lại, ghi hao hụt (WASTE) gắn với đơn ({@link #waste}, {@link #remake});</li>
  *   <li>sau mỗi thay đổi số lượng, giữ chỗ hoặc công thức: món không đủ nguyên liệu còn đặt được cho 1 ly tự
  *       "Hết món", đủ lại thì tự mở bán (chỉ các món do hệ thống tự đánh hết — {@link Coffee#isAutoSoldOut()}).</li>
  * </ul>
@@ -117,6 +119,43 @@ public class StockService {
         if (!missing.isEmpty()) throw new BadRequestException("Không đủ nguyên liệu: " + String.join("; ", missing));
         need.forEach((m, q) -> take(m, q, order.getId(), MaterialBatchMovement.CONSUME, null));
         order.setStockDeducted(true);
+        refreshAvailability();
+    }
+
+    /** Khách bùng: nguyên liệu đã trừ cho đơn không trả về lô mà ghi thành hao hụt (CONSUME → WASTE, tồn không đổi). */
+    @Transactional
+    public void waste(Order order, String note) {
+        if (!order.isStockDeducted() || order.getId() == null) {
+            refreshAvailability();
+            return;
+        }
+        String n = note == null ? null : note.length() > 255 ? note.substring(0, 255) : note;
+        for (MaterialBatchMovement mv : movementRepository.findByOrder(order.getId())) {
+            if (MaterialBatchMovement.CONSUME.equals(mv.getKind())) {
+                mv.setKind(MaterialBatchMovement.WASTE);
+                mv.setNote(n);
+            }
+        }
+        refreshAvailability();
+    }
+
+    /**
+     * Làm lại món do sự cố (đổ, làm sai…): trừ thêm nguyên liệu theo công thức đang dùng × số ly làm lại, theo lô như
+     * khi pha; ghi hao hụt (WASTE) gắn với đơn. {@code lines}: các dòng (món, số ly) — không lưu vào đơn.
+     */
+    @Transactional
+    public void remake(Order order, List<OrderItem> lines, String note) {
+        Map<Material, BigDecimal> need = need(lines);
+        lock(need.keySet());
+        List<String> missing = new ArrayList<>();
+        need.forEach((m, q) -> {
+            if (m.getQuantity().compareTo(q) < 0) {
+                missing.add("%s (cần %s %s, còn %s)".formatted(m.getName(), plain(q), m.getUnit(), plain(m.getQuantity())));
+            }
+        });
+        if (!missing.isEmpty()) throw new BadRequestException("Không đủ nguyên liệu để làm lại: " + String.join("; ", missing));
+        String n = note == null ? null : note.length() > 255 ? note.substring(0, 255) : note;
+        need.forEach((m, q) -> take(m, q, order.getId(), MaterialBatchMovement.WASTE, n));
         refreshAvailability();
     }
 

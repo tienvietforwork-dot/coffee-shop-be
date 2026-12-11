@@ -1,5 +1,7 @@
 package com.coffeeshop.dto.request;
 
+import com.coffeeshop.entity.enums.IncidentAction;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -12,5 +14,14 @@ import jakarta.validation.constraints.NotBlank;
 public record IncidentResolveRequest(
         @NotBlank String resolution,
         Long voucherId,
-        @Min(1) @Max(5) Integer voucherCount) {
+        @Min(1) @Max(5) Integer voucherCount,
+        /** null = NONE */
+        IncidentAction action,
+        /** REMAKE: dòng đơn + số ly làm lại */
+        @Valid java.util.List<RemakeItem> remakeItems,
+        /** REFUND: số tiền hoàn một phần */
+        java.math.BigDecimal refundAmount) {
+
+    public record RemakeItem(@jakarta.validation.constraints.NotNull Long orderItemId, @Min(1) @Max(99) Integer quantity) {
+    }
 }

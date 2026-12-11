@@ -64,7 +64,8 @@ public class ChatbotService {
             OrderStatus.PENDING, "Chờ quán xác nhận", OrderStatus.CONFIRMED, "Đã xác nhận, chờ pha chế",
             OrderStatus.PREPARING, "Đang pha chế", OrderStatus.READY, "Đã sẵn sàng",
             OrderStatus.DELIVERING, "Đang giao", OrderStatus.COMPLETED, "Đã hoàn tất",
-            OrderStatus.REJECTED, "Quán đã từ chối", OrderStatus.CANCELLED, "Đã hủy");
+            OrderStatus.REJECTED, "Quán đã từ chối", OrderStatus.CANCELLED, "Đã hủy",
+            OrderStatus.NO_SHOW, "Không nhận đơn");
 
     // ==== khách =======================================================================================
 

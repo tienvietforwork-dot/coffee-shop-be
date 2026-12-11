@@ -395,12 +395,40 @@ CREATE INDEX idx_feedback_responses_feedback ON feedback_responses (feedback_id,
 -- ---------------------------------------------------------------------
 -- Bán hàng & vận hành
 -- ---------------------------------------------------------------------
+-- tầng (Tầng trệt, Lầu 1…) và khu vực trong tầng (Trong nhà, Sân vườn…): sơ đồ bàn nhóm theo tầng rồi khu vực
+CREATE TABLE table_floors (
+    id         BIGSERIAL PRIMARY KEY,
+    name       VARCHAR(50) NOT NULL,
+    sort_order INT         NOT NULL DEFAULT 0,
+    created_by VARCHAR(50) NOT NULL DEFAULT 'system',
+    created_at TIMESTAMP   NOT NULL DEFAULT now(),
+    updated_by VARCHAR(50),
+    updated_at TIMESTAMP,
+    del_flag   BOOLEAN     NOT NULL DEFAULT FALSE,
+    del_user   VARCHAR(50)
+);
+CREATE UNIQUE INDEX uq_table_floors_name ON table_floors (lower(name)) WHERE NOT del_flag;
+
+CREATE TABLE table_areas (
+    id         BIGSERIAL PRIMARY KEY,
+    floor_id   BIGINT      NOT NULL REFERENCES table_floors (id),
+    name       VARCHAR(50) NOT NULL,
+    sort_order INT         NOT NULL DEFAULT 0,
+    created_by VARCHAR(50) NOT NULL DEFAULT 'system',
+    created_at TIMESTAMP   NOT NULL DEFAULT now(),
+    updated_by VARCHAR(50),
+    updated_at TIMESTAMP,
+    del_flag   BOOLEAN     NOT NULL DEFAULT FALSE,
+    del_user   VARCHAR(50)
+);
+CREATE UNIQUE INDEX uq_table_areas_name ON table_areas (floor_id, lower(name)) WHERE NOT del_flag;
+
 CREATE TABLE dining_tables (
     id       BIGSERIAL PRIMARY KEY,
     table_no VARCHAR(10)  NOT NULL,
     qr_code  VARCHAR(255) NOT NULL,
-    floor    VARCHAR(50),
-    area     VARCHAR(50),
+    floor_id BIGINT       REFERENCES table_floors (id),
+    area_id  BIGINT       REFERENCES table_areas (id),
     capacity INT          CHECK (capacity > 0),
     status   VARCHAR(20)  NOT NULL DEFAULT 'AVAILABLE' CHECK (status IN ('AVAILABLE', 'OCCUPIED', 'INACTIVE')),
     created_by VARCHAR(50)  NOT NULL DEFAULT 'system',
@@ -516,7 +544,7 @@ CREATE TABLE orders (
     order_type      VARCHAR(20)   NOT NULL CHECK (order_type IN ('DINE_IN', 'TAKE_AWAY', 'DELIVERY')),
     channel         VARCHAR(20)   NOT NULL CHECK (channel IN ('COUNTER', 'QR', 'ONLINE')),
     status          VARCHAR(20)   NOT NULL DEFAULT 'PENDING' CHECK (status IN
-                    ('PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'DELIVERING', 'COMPLETED', 'REJECTED', 'CANCELLED')),
+                    ('PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'DELIVERING', 'COMPLETED', 'REJECTED', 'CANCELLED', 'NO_SHOW')),
     subtotal        NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (subtotal >= 0),
     discount_amount NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (discount_amount >= 0),
     total_amount    NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
@@ -1198,7 +1226,7 @@ CREATE TABLE IF NOT EXISTS material_batch_movements (
     id         BIGSERIAL PRIMARY KEY,
     batch_id   BIGINT        NOT NULL REFERENCES material_batches (id),
     order_id   BIGINT        REFERENCES orders (id),
-    kind       VARCHAR(20)   NOT NULL CHECK (kind IN ('CONSUME', 'RESTORE', 'DISPOSE')),
+    kind       VARCHAR(20)   NOT NULL CHECK (kind IN ('CONSUME', 'RESTORE', 'DISPOSE', 'WASTE')),
     quantity   NUMERIC(12,2) NOT NULL CHECK (quantity > 0),
     note       VARCHAR(255),
     created_by VARCHAR(50)  NOT NULL DEFAULT 'system',
@@ -1214,3 +1242,21 @@ CREATE INDEX IF NOT EXISTS idx_material_batch_movements_order ON material_batch_
 ALTER TABLE materials ADD COLUMN IF NOT EXISTS expiry_warning_days INT NOT NULL DEFAULT 7
     CHECK (expiry_warning_days BETWEEN 0 AND 365);                                  -- còn ≤ N ngày là cảnh báo
 ALTER TABLE materials ADD COLUMN IF NOT EXISTS consuming_batch_id BIGINT REFERENCES material_batches (id); -- lô đang tiêu hao
+
+-- Số thứ tự đơn theo ngày (đơn đầu ngày = 1) — xem migrations/20261210_order_daily_no.sql
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS daily_no INT;
+CREATE TABLE IF NOT EXISTS order_daily_counters (
+    order_date DATE PRIMARY KEY,
+    last_no INT  NOT NULL DEFAULT 0
+);
+
+-- Toạ độ địa chỉ giao — xem migrations/20261210_address_coordinates.sql
+ALTER TABLE customer_addresses ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION;
+ALTER TABLE customer_addresses ADD COLUMN IF NOT EXISTS lng DOUBLE PRECISION;
+
+-- Xử lý sự cố đơn: khách bùng (NO_SHOW), hao hụt (WASTE), làm lại / hoàn tiền một phần — xem migrations/20261211_incident_handling.sql
+ALTER TABLE incidents ADD COLUMN IF NOT EXISTS action VARCHAR(20) CHECK (action IN ('NONE', 'REMAKE', 'REFUND', 'NO_SHOW'));
+ALTER TABLE incidents ADD COLUMN IF NOT EXISTS refund_amount NUMERIC(12,2) CHECK (refund_amount >= 0);
+ALTER TABLE incidents ADD COLUMN IF NOT EXISTS remake_note TEXT;
+ALTER TABLE delivery_settings ADD COLUMN IF NOT EXISTS no_show_limit INT NOT NULL DEFAULT 2 CHECK (no_show_limit >= 0);
+CREATE INDEX IF NOT EXISTS idx_orders_no_show ON orders (customer_id) WHERE status = 'NO_SHOW';

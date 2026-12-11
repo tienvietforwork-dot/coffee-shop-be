@@ -60,6 +60,9 @@ class OperationsFeaturesFlowTest {
     @Autowired StaffRepository staffRepository;
     @Autowired DeliveryProvinceRepository provinceRepository;
     @Autowired SubscriptionService subscriptionService;
+    @Autowired com.coffeeshop.service.OrderNumberService orderNumberService;
+    @Autowired com.coffeeshop.scheduler.EndOfDayScheduler endOfDay;
+    @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @MockBean DistanceGateway distance;
     @SpyBean VnpayGateway vnpay;
 
@@ -128,6 +131,38 @@ class OperationsFeaturesFlowTest {
         call(body(patch("/api/coffees/" + latte.getId() + "/status"), Map.of("status", "SOLD_OUT")));
         call(body(post("/api/material-receipts"), Map.of("lines", List.of(Map.of("materialId", milk, "packageId", box, "packageCount", 2, "expiryDate", expiry)))));
         assertThat(coffeeRepository.findById(latte.getId()).orElseThrow().getStatus()).isEqualTo(CoffeeStatus.SOLD_OUT);
+    }
+
+    @Test
+    void ordersAreNumberedPerDayStartingFromOne() throws Exception {
+        int first = counterOrder(1, "TAKE_AWAY").get("dailyNo").asInt();
+        int second = counterOrder(1, "TAKE_AWAY").get("dailyNo").asInt();
+        assertThat(first).isPositive();
+        assertThat(second).isEqualTo(first + 1);
+        // ngày mới: đếm lại từ 1
+        LocalDate day = LocalDate.now().plusYears(5);
+        assertThat(tx.<Integer>execute(s -> orderNumberService.next(day)).intValue()).isEqualTo(1);
+        assertThat(tx.<Integer>execute(s -> orderNumberService.next(day)).intValue()).isEqualTo(2);
+    }
+
+    @Test
+    void theEndOfDayJobCancelsUnstartedOrdersAndFinishesStartedOnes() throws Exception {
+        JsonNode waiting = counterOrder(1, "TAKE_AWAY");
+        JsonNode brewing = counterOrder(1, "TAKE_AWAY");
+        JsonNode paidBrewing = counterOrder(1, "TAKE_AWAY");
+        call(post("/api/orders/" + paidBrewing.get("id").asLong() + "/collect-payment"));
+        // đơn chờ pha (khách tự đặt, đã nhận nhưng chưa pha)
+        tx.executeWithoutResult(s -> orderRepository.findById(waiting.get("id").asLong()).orElseThrow()
+                .setStatus(com.coffeeshop.entity.enums.OrderStatus.CONFIRMED));
+        endOfDay.run(LocalDate.now().plusDays(1).atStartOfDay());
+        JsonNode w = call(get("/api/orders/" + waiting.get("id").asLong()));
+        JsonNode b = call(get("/api/orders/" + brewing.get("id").asLong()));
+        JsonNode p = call(get("/api/orders/" + paidBrewing.get("id").asLong()));
+        assertThat(w.get("status").asText()).isEqualTo("CANCELLED");
+        // đã pha mà tới cuối ngày chưa thu được tiền → khách bùng (không tính doanh thu); đã thu đủ → hoàn tất
+        assertThat(b.get("status").asText()).isEqualTo("NO_SHOW");
+        assertThat(b.get("paid").asBoolean()).as("tiền chưa thu không tự coi là đã thu").isFalse();
+        assertThat(p.get("status").asText()).isEqualTo("COMPLETED");
     }
 
     @Test
