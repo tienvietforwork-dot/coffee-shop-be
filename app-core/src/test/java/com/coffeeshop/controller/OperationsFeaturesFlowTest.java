@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Số lượng nguyên liệu tự trừ / tự hết món; phân công người giao + tuyến giao; gói giao định kỳ tự tạo đơn; lịch hẹn
+ * Số lượng nguyên liệu (nhập kho theo lô) tự trừ / tự hết món; phân công người giao + tuyến giao; gói giao định kỳ tự tạo đơn; lịch hẹn
  * giao; từ chối đơn đã trả online khi VNPAY không hoàn được → chờ hoàn tay.
  */
 @SpringBootTest
@@ -60,6 +60,9 @@ class OperationsFeaturesFlowTest {
     @Autowired StaffRepository staffRepository;
     @Autowired DeliveryProvinceRepository provinceRepository;
     @Autowired SubscriptionService subscriptionService;
+    @Autowired com.coffeeshop.service.OrderNumberService orderNumberService;
+    @Autowired com.coffeeshop.scheduler.EndOfDayScheduler endOfDay;
+    @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @MockBean DistanceGateway distance;
     @SpyBean VnpayGateway vnpay;
 
@@ -97,7 +100,13 @@ class OperationsFeaturesFlowTest {
     @Test
     void ordersUseUpMaterialsAndTheCoffeeSellsOutThenComesBack() throws Exception {
         String milkName = "Sữa " + UUID.randomUUID();
-        long milk = call(body(post("/api/materials"), Map.of("name", milkName, "unit", "ml", "quantity", 250))).get("id").asLong();
+        String ml = "ml" + UUID.randomUUID().toString().substring(0, 4);
+        call(body(post("/api/units"), Map.of("name", ml)));
+        long milk = call(body(post("/api/materials"), Map.of("name", milkName, "unit", ml))).get("id").asLong();
+        long box = call(body(post("/api/materials/" + milk + "/packages"), Map.of("name", "Hộp 50ml", "size", 50))).get("id").asLong();
+        String expiry = LocalDate.now().plusDays(30).toString();
+        // nhập 5 hộp × 50 ml = 250 ml
+        call(body(post("/api/material-receipts"), Map.of("lines", List.of(Map.of("materialId", milk, "packageId", box, "packageCount", 5, "expiryDate", expiry)))));
         call(body(post("/api/coffees/" + latte.getId() + "/recipes"), Map.of("brewTimeMin", 3,
                 "materials", List.of(Map.of("materialId", milk, "quantity", 100)), "steps", List.of())));
         // 2 ly: 250 → 50 ml, không đủ cho ly thứ 3 → tự hết món
@@ -109,16 +118,51 @@ class OperationsFeaturesFlowTest {
         // hết món: không bán được nữa
         mvc.perform(body(post("/api/orders"), Map.of("items", List.of(Map.of("coffeeId", latte.getId(), "quantity", 1)),
                 "orderType", "TAKE_AWAY", "paymentMethod", "CASH"))).andExpect(status().isBadRequest());
-        // sửa số lượng lên 550 ml → tự mở bán lại; không cho số âm
-        JsonNode m = call(body(put("/api/materials/" + milk), Map.of("name", milkName, "unit", "ml", "quantity", 550)));
+        // nhập thêm 10 hộp → 550 ml, tự mở bán lại; không cho số gói âm
+        call(body(post("/api/material-receipts"), Map.of("lines", List.of(Map.of("materialId", milk, "packageId", box, "packageCount", 10, "expiryDate", expiry)))));
+        JsonNode m = null;
+        for (JsonNode x : call(get("/api/materials"))) if (x.get("id").asLong() == milk) m = x;
         assertThat(m.get("quantity").decimalValue()).isEqualByComparingTo("550");
         assertThat(m.get("cupsLeft").asInt()).isEqualTo(5);
         assertThat(coffeeRepository.findById(latte.getId()).orElseThrow().getStatus()).isEqualTo(CoffeeStatus.AVAILABLE);
-        mvc.perform(body(put("/api/materials/" + milk), Map.of("name", milkName, "unit", "ml", "quantity", -1))).andExpect(status().isBadRequest());
+        mvc.perform(body(post("/api/material-receipts"), Map.of("lines", List.of(Map.of("materialId", milk, "packageId", box, "packageCount", -1, "expiryDate", expiry)))))
+                .andExpect(status().isBadRequest());
         // nhân viên tự đánh "hết món" thì hệ thống không tự mở lại
         call(body(patch("/api/coffees/" + latte.getId() + "/status"), Map.of("status", "SOLD_OUT")));
-        call(body(put("/api/materials/" + milk), Map.of("name", milkName, "unit", "ml", "quantity", 650)));
+        call(body(post("/api/material-receipts"), Map.of("lines", List.of(Map.of("materialId", milk, "packageId", box, "packageCount", 2, "expiryDate", expiry)))));
         assertThat(coffeeRepository.findById(latte.getId()).orElseThrow().getStatus()).isEqualTo(CoffeeStatus.SOLD_OUT);
+    }
+
+    @Test
+    void ordersAreNumberedPerDayStartingFromOne() throws Exception {
+        int first = counterOrder(1, "TAKE_AWAY").get("dailyNo").asInt();
+        int second = counterOrder(1, "TAKE_AWAY").get("dailyNo").asInt();
+        assertThat(first).isPositive();
+        assertThat(second).isEqualTo(first + 1);
+        // ngày mới: đếm lại từ 1
+        LocalDate day = LocalDate.now().plusYears(5);
+        assertThat(tx.<Integer>execute(s -> orderNumberService.next(day)).intValue()).isEqualTo(1);
+        assertThat(tx.<Integer>execute(s -> orderNumberService.next(day)).intValue()).isEqualTo(2);
+    }
+
+    @Test
+    void theEndOfDayJobCancelsUnstartedOrdersAndFinishesStartedOnes() throws Exception {
+        JsonNode waiting = counterOrder(1, "TAKE_AWAY");
+        JsonNode brewing = counterOrder(1, "TAKE_AWAY");
+        JsonNode paidBrewing = counterOrder(1, "TAKE_AWAY");
+        call(post("/api/orders/" + paidBrewing.get("id").asLong() + "/collect-payment"));
+        // đơn chờ pha (khách tự đặt, đã nhận nhưng chưa pha)
+        tx.executeWithoutResult(s -> orderRepository.findById(waiting.get("id").asLong()).orElseThrow()
+                .setStatus(com.coffeeshop.entity.enums.OrderStatus.CONFIRMED));
+        endOfDay.run(LocalDate.now().plusDays(1).atStartOfDay());
+        JsonNode w = call(get("/api/orders/" + waiting.get("id").asLong()));
+        JsonNode b = call(get("/api/orders/" + brewing.get("id").asLong()));
+        JsonNode p = call(get("/api/orders/" + paidBrewing.get("id").asLong()));
+        assertThat(w.get("status").asText()).isEqualTo("CANCELLED");
+        // đã pha mà tới cuối ngày chưa thu được tiền → khách bùng (không tính doanh thu); đã thu đủ → hoàn tất
+        assertThat(b.get("status").asText()).isEqualTo("NO_SHOW");
+        assertThat(b.get("paid").asBoolean()).as("tiền chưa thu không tự coi là đã thu").isFalse();
+        assertThat(p.get("status").asText()).isEqualTo("COMPLETED");
     }
 
     @Test

@@ -28,7 +28,8 @@ public class AccountController {
     private final com.coffeeshop.service.CustomerService customerService;
 
     /** địa chỉ giao hàng đã lưu (mặc định trước) — chọn ở trang đặt hàng để tự điền */
-    public record SavedAddress(Long id, String label, String recipientName, String recipientPhone, String address, boolean isDefault) {
+    public record SavedAddress(Long id, String label, String recipientName, String recipientPhone, String address, boolean isDefault,
+                               Double lat, Double lng) {
     }
 
     /** thêm / sửa địa chỉ trong sổ địa chỉ của mình */
@@ -36,7 +37,7 @@ public class AccountController {
                                  @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 100) String recipientName,
                                  @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Pattern(regexp = "^0\\d{9,10}$", message = "Số điện thoại không hợp lệ") String recipientPhone,
                                  @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 255) String address,
-                                 Boolean isDefault) {
+                                 Boolean isDefault, Double lat, Double lng) {
     }
 
     @GetMapping("/addresses")
@@ -49,12 +50,12 @@ public class AccountController {
     @PostMapping("/addresses")
     @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.CREATED)
     public SavedAddress addAddress(@Valid @RequestBody AddressRequest r) {
-        return view(customerService.saveMyAddress(CurrentUser.customerId(), null, r.label(), r.recipientName(), r.recipientPhone(), r.address(), Boolean.TRUE.equals(r.isDefault())));
+        return view(customerService.saveMyAddress(CurrentUser.customerId(), null, r.label(), r.recipientName(), r.recipientPhone(), r.address(), Boolean.TRUE.equals(r.isDefault()), r.lat(), r.lng()));
     }
 
     @PutMapping("/addresses/{addressId}")
     public SavedAddress updateAddress(@PathVariable Long addressId, @Valid @RequestBody AddressRequest r) {
-        return view(customerService.saveMyAddress(CurrentUser.customerId(), addressId, r.label(), r.recipientName(), r.recipientPhone(), r.address(), Boolean.TRUE.equals(r.isDefault())));
+        return view(customerService.saveMyAddress(CurrentUser.customerId(), addressId, r.label(), r.recipientName(), r.recipientPhone(), r.address(), Boolean.TRUE.equals(r.isDefault()), r.lat(), r.lng()));
     }
 
     @DeleteMapping("/addresses/{addressId}")
@@ -64,7 +65,7 @@ public class AccountController {
     }
 
     private static SavedAddress view(com.coffeeshop.entity.CustomerAddress a) {
-        return new SavedAddress(a.getId(), a.getLabel(), a.getRecipientName(), a.getRecipientPhone(), a.getAddress(), a.isDefaultAddress());
+        return new SavedAddress(a.getId(), a.getLabel(), a.getRecipientName(), a.getRecipientPhone(), a.getAddress(), a.isDefaultAddress(), a.getLat(), a.getLng());
     }
 
     @GetMapping

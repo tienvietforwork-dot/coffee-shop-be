@@ -36,6 +36,9 @@ public class CustomerAddress extends BaseEntity {
     private String recipientPhone;
     @Column(nullable = false, length = 255)
     private String address;
+    /** điểm khách chấm / xác nhận trên bản đồ (null = địa chỉ cũ, tra theo chữ) */
+    private Double lat;
+    private Double lng;
     @Column(name = "is_default", nullable = false)
     private boolean defaultAddress;
 }

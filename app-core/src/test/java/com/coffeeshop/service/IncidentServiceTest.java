@@ -43,7 +43,7 @@ class IncidentServiceTest {
     @BeforeEach
     void setUp() {
         incidentService = new IncidentService(incidentRepository, voucherRepository, voucherDetailRepository,
-                orderService, staffService);
+                orderService, staffService, org.mockito.Mockito.mock(StockService.class));
         Customer customer = Customer.builder().id(7L).phone("0912345678").build();
         Order order = Order.builder().id(11L).orderCode("DH011").customer(customer).build();
         when(incidentRepository.findById(1L)).thenReturn(Optional.of(Incident.builder().id(1L).order(order).build()));
@@ -55,7 +55,7 @@ class IncidentServiceTest {
         when(voucherDetailRepository.countTakenSlots(eq(3L), any())).thenReturn(3L);
         when(voucherDetailRepository.save(any())).thenAnswer(i -> i.getArgument(0));
 
-        var response = incidentService.resolve(1L, new IncidentResolveRequest("Làm lại món", 3L, 2));
+        var response = incidentService.resolve(1L, new IncidentResolveRequest("Làm lại món", 3L, 2, null, null, null));
 
         assertThat(response.vouchers()).hasSize(2)
                 .allSatisfy(v -> assertThat(v.discountValue()).isEqualByComparingTo("20000"));
@@ -66,7 +66,7 @@ class IncidentServiceTest {
     void compensationIsRefusedWhenNotEnoughSlotsAreLeft() {
         when(voucherDetailRepository.countTakenSlots(eq(3L), any())).thenReturn(4L);
 
-        assertThatThrownBy(() -> incidentService.resolve(1L, new IncidentResolveRequest("Làm lại món", 3L, 2)))
+        assertThatThrownBy(() -> incidentService.resolve(1L, new IncidentResolveRequest("Làm lại món", 3L, 2, null, null, null)))
                 .isInstanceOf(BadRequestException.class).hasMessageContaining("chỉ còn 1 lượt");
         verify(voucherDetailRepository, never()).save(any());
     }

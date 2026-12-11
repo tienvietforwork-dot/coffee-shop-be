@@ -73,6 +73,7 @@ public class OrderService {
     private final CashShiftService cashShiftService;
     private final RecipeRepository recipeRepository;
     private final StockService stockService;
+    private final OrderNumberService orderNumberService;
     private final DeliverySubscriptionRepository subscriptionRepository;
     private final DeliveryScheduleService deliveryScheduleService;
 
@@ -114,19 +115,19 @@ public class OrderService {
     @Transactional(readOnly = true)
     public PriceQuoteResponse previewCart(String sessionCode, OrderType orderType, String customerPhone,
                                           String voucherCode, String deliveryAddress,
-                                          LocalDateTime deliveryTime) {
+                                          LocalDateTime deliveryTime, Double deliveryLat, Double deliveryLng) {
         Cart cart = cartService.getOpen(sessionCode);
         java.util.List<PricingService.InputLine> lines = new java.util.ArrayList<>(cart.getItems().stream()
                 .map(i -> new PricingService.InputLine(i.getCoffee(), i.getQuantity(), i.getNote())).toList());
         lines.addAll(bundleCartService.lines(cart));
-        var rule = feeRule(orderType, deliveryAddress, phoneOfCurrentCustomer(customerPhone));
+        var rule = feeRule(orderType, deliveryAddress, phoneOfCurrentCustomer(customerPhone), deliveryLat, deliveryLng);
         return withDelivery(pricingService.quote(lines, orderType, phoneOfCurrentCustomer(customerPhone), voucherCode,
                 LocalDateTime.now(), rule == null ? null : rule.fee()).toResponse(), rule).withPrepMinutes(prepMinutes(lines));
     }
 
     @Transactional(readOnly = true)
     public PriceQuoteResponse preview(PricePreviewRequest request) {
-        var rule = feeRule(request.orderType(), request.deliveryAddress(), request.customerPhone());
+        var rule = feeRule(request.orderType(), request.deliveryAddress(), request.customerPhone(), null, null);
         var purchases = counterBundles(request.bundles());
         var lines = withBundles(toLines(request.items()), purchases);
         return withDelivery(pricingService.quote(lines, request.orderType(), request.customerPhone(),
@@ -143,10 +144,10 @@ public class OrderService {
     }
 
     /** phí ship theo khu vực của địa chỉ giao; khách (theo SĐT) thuộc nhóm VIP / thân thiết thì miễn phí. Chưa có địa chỉ: null */
-    private DeliveryFeeService.Rule feeRule(OrderType type, String address, String phone) {
+    private DeliveryFeeService.Rule feeRule(OrderType type, String address, String phone, Double lat, Double lng) {
         if (type != OrderType.DELIVERY) return null;
         Long customerId = phone == null || phone.isBlank() ? null : customerService.idByPhone(phone);
-        return deliveryFeeService.rule(address, customerId);
+        return deliveryFeeService.rule(address, customerId, lat, lng);
     }
 
     private static PriceQuoteResponse withDelivery(PriceQuoteResponse q, DeliveryFeeService.Rule rule) {
@@ -242,10 +243,11 @@ public class OrderService {
         Customer customer = CurrentUser.customerId() != null
                 ? customerService.byId(CurrentUser.customerId())
                 : customerService.findOrCreate(d.customerPhone(), d.customerName());
+        checkNoShowLimit(d, customer);
         CustomerAddress address = d.type() == OrderType.DELIVERY
                 ? customerService.resolveAddress(customer, d.addressId(), d.delivery()) : null;
         // phí ship theo khu vực (tỉnh / phường) của địa chỉ thật sự giao tới
-        DeliveryFeeService.Rule rule = address == null ? null : deliveryFeeService.rule(address.getAddress(), customer.getId());
+        DeliveryFeeService.Rule rule = address == null ? null : deliveryFeeService.rule(address.getAddress(), customer.getId(), address.getLat(), address.getLng());
 
         var quote = pricingService.quote(d.lines(), d.type(), phoneOfCurrentCustomer(d.customerPhone()), d.voucherCode(), now,
                 rule == null ? null : rule.fee());
@@ -256,6 +258,7 @@ public class OrderService {
 
         Order order = Order.builder()
                 .orderCode(newOrderCode())
+                .dailyNo(orderNumberService.next(now.toLocalDate()))
                 .customer(customer)
                 .table(d.table())
                 .cart(d.cart())
@@ -280,6 +283,8 @@ public class OrderService {
             }
         }
         order = orderRepository.save(order);
+        // giữ chỗ nguyên liệu ngay lúc đặt: không đủ số còn đặt được thì không tạo đơn; món hết thì tự "Hết món"
+        stockService.reserve(order);
         if(d.cart()!=null) bundleCartService.saveSales(order.getId(),bundleCartService.purchases(d.cart()));
         else if(!d.purchases().isEmpty()) bundleCartService.saveSales(order.getId(),d.purchases());
         record(order, null, order.getStatus(), null);
@@ -426,16 +431,17 @@ public class OrderService {
         Order order = get(id);
         if (order.getOrderType() == OrderType.DELIVERY) expect(order, OrderStatus.DELIVERING);
         else expect(order, OrderStatus.READY);
-        completeInternal(order);
+        completeInternal(order, true, null);
         return publish(order);
     }
 
-    private void completeInternal(Order order) {
+    /** {@code collect}: false = job cuối ngày, không coi khoản chưa trả là đã thu */
+    private void completeInternal(Order order, boolean collect, String note) {
         LocalDateTime now = LocalDateTime.now();
         // "thu tiền nếu chưa thanh toán": hand-over means cash was collected — trừ khách ngồi bàn: phục vụ xong món
         // nhưng trả sau, giữ bàn tới khi thanh toán bàn (checkoutTable)
         boolean payLater = order.getTable() != null && order.getOrderType() == OrderType.DINE_IN;
-        if (!payLater) order.getPayments().stream().filter(p -> p.getStatus() == PaymentStatus.PENDING).forEach(p -> {
+        if (collect && !payLater) order.getPayments().stream().filter(p -> p.getStatus() == PaymentStatus.PENDING).forEach(p -> {
             p.setStatus(PaymentStatus.PAID);
             p.setPaidAt(now);
         });
@@ -444,7 +450,7 @@ public class OrderService {
             order.getShipment().setDeliveredAt(now);
             shipmentEvent(order.getShipment(), ShipmentStatus.DELIVERED, "Đã giao");
         }
-        moveTo(order, OrderStatus.COMPLETED, null);
+        moveTo(order, OrderStatus.COMPLETED, note);
         Customer customer = order.getCustomer();
         if (customer != null) {
             int points = order.getTotalAmount().divide(vndPerPoint, 0, RoundingMode.FLOOR).intValue();
@@ -456,6 +462,136 @@ public class OrderService {
         }
         releaseTable(order);
         invoiceService.queueFor(order); // hóa đơn điện tử từ máy tính tiền: every completed order
+    }
+
+    // ---- cuối ngày ------------------------------------------------------
+
+    /** đơn còn mở cần kết thúc khi chốt ngày (đặt trước {@code before}, không hẹn sang sau) */
+    @Transactional(readOnly = true)
+    public List<Long> openBefore(LocalDateTime before) {
+        return orderRepository.findOpenBefore(before, ACTIVE);
+    }
+
+    /**
+     * Job cuối ngày, từng đơn một: chưa pha (chờ xác nhận / chờ pha) → tự hủy (đã trả online thì hoàn tiền như hủy tay);
+     * đã pha (đang pha / pha xong / đang giao, hoặc tại bàn đã phục vụ): đã thu đủ → hoàn tất; còn khoản chưa thu →
+     * "Khách bùng" (khoản đó "không thu được", không tính doanh thu, nguyên liệu ghi hao hụt, bàn trống lại).
+     */
+    @Transactional
+    public void autoCloseAtEndOfDay(Long id) {
+        Order order = get(id);
+        if (order.getStatus() == OrderStatus.PENDING || order.getStatus() == OrderStatus.CONFIRMED) {
+            // không tự hoàn: tiền mặt không trừ vào ca đang mở, khoản đã trả chuyển "chờ hoàn tiền" để nhân viên xử lý
+            close(order, OrderStatus.CANCELLED, "Tự hủy cuối ngày: đơn chưa được pha", false);
+        } else if (order.getPayments().stream().anyMatch(p -> p.getStatus() == PaymentStatus.PENDING)) {
+            // đã pha / đã phục vụ mà tới cuối ngày vẫn chưa thu được tiền → khách bùng: không tính doanh thu,
+            // nguyên liệu đã dùng ghi hao hụt
+            noShow(order, "Cuối ngày chưa thu được tiền");
+        } else {
+            if (ACTIVE.contains(order.getStatus())) completeInternal(order, false, "Tự kết thúc cuối ngày");
+            releaseTable(order);
+        }
+        publish(order);
+    }
+
+    /**
+     * Khách bùng: đồ đã pha (đang pha / pha xong / đang giao, hoặc tại bàn đã phục vụ mà chưa trả tiền) nhưng khách
+     * không nhận / không trả. Khoản chưa thu → "không thu được" (không tính doanh thu); khoản đã trả trước vẫn là doanh
+     * thu (muốn trả lại thì hoàn tiền như thường); nguyên liệu đã trừ không trả về lô mà ghi hao hụt.
+     */
+    @Transactional
+    public OrderResponse markNoShow(Long id, String reason) {
+        Order order = get(id);
+        boolean servedUnpaid = order.getStatus() == OrderStatus.COMPLETED
+                && order.getPayments().stream().anyMatch(p -> p.getStatus() == PaymentStatus.PENDING);
+        if (!servedUnpaid) expect(order, OrderStatus.PREPARING, OrderStatus.READY, OrderStatus.DELIVERING);
+        noShow(order, reason.trim());
+        return publish(order);
+    }
+
+    private void noShow(Order order, String reason) {
+        boolean wasCompleted = order.getStatus() == OrderStatus.COMPLETED;
+        order.setCancelReason(reason);
+        moveTo(order, OrderStatus.NO_SHOW, reason);
+        BigDecimal uncollected = BigDecimal.ZERO;
+        for (Payment p : order.getPayments()) {
+            if (p.getStatus() != PaymentStatus.PENDING) continue;
+            onlinePaymentService.closePending(p);
+            p.setStatus(PaymentStatus.FAILED);
+            uncollected = uncollected.add(p.getAmount());
+            record(order, OrderStatus.NO_SHOW, OrderStatus.NO_SHOW,
+                    "Không thu được " + p.getAmount().stripTrailingZeros().toPlainString() + "đ");
+        }
+        // hóa đơn: đơn đã hoàn tất (đã lập hóa đơn) mà không thu được → điều chỉnh giảm phần không thu được;
+        // khách đã trả trước đủ → vẫn lập hóa đơn cho khoản quán giữ lại
+        if (wasCompleted && uncollected.signum() > 0) invoiceService.adjustForRefund(order, uncollected, "Khách không thanh toán");
+        else invoiceService.queueFor(order);
+        if (order.getShipment() != null && order.getShipment().getStatus() != ShipmentStatus.DELIVERED) {
+            order.getShipment().setStatus(ShipmentStatus.FAILED);
+        }
+        stockService.waste(order, "Khách bùng: " + reason);
+        releaseTable(order);
+    }
+
+    /** số đơn khách đã bùng (0 nếu không biết khách) */
+    @Transactional(readOnly = true)
+    public long noShowCount(Long customerId) {
+        return customerId == null ? 0 : orderRepository.countByCustomerIdAndStatus(customerId, OrderStatus.NO_SHOW);
+    }
+
+    /** khách tự đặt (QR / online) mà trả sau, đã bùng ≥ ngưỡng cài đặt → phải thanh toán online trước */
+    private void checkNoShowLimit(Draft d, Customer customer) {
+        if (d.channel() == OrderChannel.COUNTER || customer == null || d.paymentMethod() != PaymentMethod.CASH) return;
+        int limit = deliveryFeeService.noShowLimit();
+        if (limit <= 0) return;
+        long n = noShowCount(customer.getId());
+        if (n >= limit) {
+            throw new BadRequestException("Số điện thoại này đã " + n + " lần đặt mà không nhận đơn — vui lòng thanh toán online trước khi đặt");
+        }
+    }
+
+    /** ghi một dòng vào lịch sử đơn (không đổi trạng thái) */
+    public void note(Order order, String text) {
+        record(order, order.getStatus(), order.getStatus(), text);
+    }
+
+    /**
+     * Hoàn {@code amount} cho đơn (sự cố): trừ dần vào các khoản đã thu. Kiểm tra đủ số có thể hoàn trước khi hoàn
+     * khoản nào (hoàn qua cổng VNPAY không quay lại được).
+     */
+    @Transactional
+    public void refundOrder(Order order, BigDecimal amount) {
+        if (amount == null || amount.signum() <= 0) throw new BadRequestException("Nhập số tiền hoàn");
+        List<Payment> paid = order.getPayments().stream()
+                .filter(p -> p.getStatus() == PaymentStatus.PAID && p.getAmount().compareTo(p.getRefundAmount()) > 0).toList();
+        BigDecimal refundable = paid.stream().map(p -> p.getAmount().subtract(p.getRefundAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (refundable.signum() == 0) {
+            throw new BadRequestException("Đơn chưa thu tiền — không hoàn được, hãy đền bù bằng voucher");
+        }
+        if (amount.compareTo(refundable) > 0) {
+            throw new BadRequestException("Đơn chỉ còn " + refundable.stripTrailingZeros().toPlainString() + "đ có thể hoàn");
+        }
+        BigDecimal left = amount;
+        for (Payment p : paid) {
+            if (left.signum() <= 0) break;
+            BigDecimal q = p.getAmount().subtract(p.getRefundAmount()).min(left);
+            refund(p.getId(), q);
+            left = left.subtract(q);
+        }
+    }
+
+    /** Cuối ngày: bàn còn "có khách" nhưng không còn đơn mở thì trống lại. Trả về số bàn đã trả. */
+    @Transactional
+    public int releaseIdleTables() {
+        int n = 0;
+        for (DiningTable t : tableService.all()) {
+            if (t.getStatus() == TableStatus.OCCUPIED && orderRepository.findOpenAtTables(t.getId(), ACTIVE).isEmpty()) {
+                t.setStatus(TableStatus.AVAILABLE);
+                n++;
+            }
+        }
+        if (n > 0) notificationService.notifyTablesChanged();
+        return n;
     }
 
     // ---- payments --------------------------------------------------------
@@ -547,7 +683,7 @@ public class OrderService {
                 p.setStatus(PaymentStatus.PAID);
                 p.setPaidAt(now);
             }
-            if (ACTIVE.contains(order.getStatus())) completeInternal(order);
+            if (ACTIVE.contains(order.getStatus())) completeInternal(order, true, null);
             result.add(publish(order));
         }
         table.setStatus(TableStatus.AVAILABLE);
@@ -568,7 +704,7 @@ public class OrderService {
         payment.setRefundAmount(refunded);
         if (refunded.compareTo(payment.getAmount()) == 0) payment.setStatus(PaymentStatus.REFUNDED);
         // money back on an invoiced order: hóa đơn điều chỉnh giảm
-        if (payment.getOrder().getStatus() == OrderStatus.COMPLETED) {
+        if (payment.getOrder().getStatus() == OrderStatus.COMPLETED || payment.getOrder().getStatus() == OrderStatus.NO_SHOW) {
             invoiceService.adjustForRefund(payment.getOrder(), amount, "Hoàn tiền cho khách");
         }
         return PaymentResponse.from(payment);
@@ -578,11 +714,23 @@ public class OrderService {
 
     /** Reject / cancel: refund what was paid, give back the voucher and the promotion quota, free the table. */
     private void close(Order order, OrderStatus status, String reason) {
+        close(order, status, reason, true);
+    }
+
+    /** {@code autoRefund} false: khoản đã trả không hoàn ngay (không qua cổng, không trừ ca) mà chờ nhân viên hoàn tay */
+    private void close(Order order, OrderStatus status, String reason, boolean autoRefund) {
         order.setCancelReason(reason);
         moveTo(order, status, reason);
         for (Payment p : order.getPayments()) {
             if (p.getStatus() == PaymentStatus.PAID) {
                 BigDecimal back = p.getAmount().subtract(p.getRefundAmount());
+                if (!autoRefund) {
+                    if (back.signum() > 0) {
+                        p.setStatus(PaymentStatus.REFUND_PENDING);
+                        p.setRefundNote(reason + " — cần trả khách " + back.stripTrailingZeros().toPlainString() + "đ");
+                    }
+                    continue;
+                }
                 // trả online (VNPAY): hoàn qua cổng; cổng từ chối → "chờ hoàn tiền" để nhân viên chuyển khoản tay,
                 // đơn vẫn được từ chối / hủy
                 var r = onlinePaymentService.tryRefund(p, back);
