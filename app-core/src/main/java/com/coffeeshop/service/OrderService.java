@@ -75,6 +75,8 @@ public class OrderService {
     private final StockService stockService;
     private final DeliverySubscriptionRepository subscriptionRepository;
     private final DeliveryScheduleService deliveryScheduleService;
+    private final RecommendationOrderAttributionService recommendationAttributionService;
+    private final ProductPlacementOrderAttributionService placementAttributionService;
 
     /** Loyalty: 1 point per this many VND paid. */
     @Value("${app.loyalty.vnd-per-point:10000}")
@@ -166,11 +168,16 @@ public class OrderService {
         java.util.List<PricingService.InputLine> lines = new java.util.ArrayList<>(cart.getItems().stream()
                 .map(i -> new PricingService.InputLine(i.getCoffee(), i.getQuantity(), i.getNote())).toList());
         lines.addAll(bundleCartService.lines(cart));
+        stockService.validateAvailable(lines);
         Draft draft = new Draft(lines, request.orderType(), cart.getTable() != null ? OrderChannel.QR : OrderChannel.ONLINE,
                 request.orderType() == OrderType.DINE_IN ? cart.getTable() : null, cart, request.customerPhone(),
                 request.customerName(), request.addressId(), request.delivery(), request.pickupTime(),
                 request.paymentMethod(), false, request.voucherCode(), request.note(), List.of());
         Order order = place(draft);
+        // Attribution writes use JDBC, so flush the JPA-created order lines before querying them.
+        orderRepository.flush();
+        recommendationAttributionService.record(order, request.recommendationAttributions(), request.recommendationVisitorId());
+        placementAttributionService.record(order, request.placementAttributions());
         // email khách nhập lúc đặt: lưu vào hồ sơ để nhận thông báo đơn qua email
         if (order.getCustomer() != null && request.customerEmail() != null && !request.customerEmail().isBlank()) {
             order.getCustomer().setEmail(request.customerEmail().trim());

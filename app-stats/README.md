@@ -34,6 +34,27 @@ dung chung bang DBeaver. File nay them `image_id`, `image_url` vao
 `product_bundles` va `choice_group` vao `product_bundle_items`; can chay mot lan
 truoc khi cap nhat ca `app-stats` va `app-core`.
 
+### Lich su trưng bay, combo va recommendation
+
+Truoc khi deploy cac thay doi lich su, tu dong tam dung combo co mon da ngung kinh doanh,
+va quy ket don recommendation, chay thu cong file
+`app-stats/sql/20261210_merchandising_recommendation_use_cases.sql` tren database dung chung.
+Can chay file nay truoc khi cap nhat `app-core` va `app-stats`; Hibernate khong tu tao cot/bang.
+
+Truoc khi cap nhat cac UC merchandising/combo/recommendation con lai (gioi han so combo,
+loai tru placement, A/B test, tracking placement va gia von nguyen lieu), chay thu cong
+`app-stats/sql/20261212_merchandising_uc_completion.sql` tren database dung chung.
+Sau do nhap gia von cho tung don vi nguyen lieu tai trang Nguyen lieu; loi nhuan combo
+chi hien khi cong thuc co du gia von. Snapshot chi ap dung cho cac don moi sau khi du lieu
+gia von duoc khai bao.
+
+Truoc khi deploy cac truong kiem soat trưng bay, gioi han combo theo khach va giai phap
+recommendation (gioi han tan suat, loai tru san pham va gan visitor voi don), chay thu cong
+`app-stats/sql/20261213_merchandising_recommendation_controls.sql` tren database dung chung.
+Chay file nay sau `20261210_merchandising_recommendation_use_cases.sql` va
+`20261212_merchandising_uc_completion.sql`, truoc khi cap nhat `app-core` va `app-stats`.
+Hibernate dang de `ddl-auto: none` nen schema se khong tu cap nhat.
+
 ### Phan loai danh muc cho Cross-sell
 
 Truoc khi cap nhat code Cross-sell, chay thu cong file

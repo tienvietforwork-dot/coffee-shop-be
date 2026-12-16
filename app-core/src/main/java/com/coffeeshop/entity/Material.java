@@ -30,4 +30,8 @@ public class Material extends BaseEntity {
     @Builder.Default
     @Column(nullable = false, precision = 12, scale = 2)
     private java.math.BigDecimal quantity = java.math.BigDecimal.ZERO;
+
+    /** Giá vốn cho một đơn vị nguyên liệu (đồng/g, ml, quả, ...); null khi chưa khai báo. */
+    @Column(name = "unit_cost", precision = 12, scale = 2)
+    private java.math.BigDecimal unitCost;
 }

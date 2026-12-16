@@ -31,6 +31,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,12 +49,28 @@ public class ProductBundleService {
     private final CoffeeRepository coffeeRepository;
     private final JdbcTemplate jdbc;
     private final MerchandisingScheduleService scheduleService;
+    private final MerchandisingChangeHistoryService history;
 
     @PersistenceContext
     private EntityManager entityManager;
 
     private boolean isAvailableNow(ProductBundle bundle, LocalDateTime now) {
+        return isAvailableNow(bundle, now, soldQuantity(bundle));
+    }
+
+    private int soldQuantity(ProductBundle bundle) {
+        if (bundle.getId() == null) return 0;
+        Integer sold = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(s.quantity),0)::int
+                  FROM order_bundle_sales s JOIN orders o ON o.id=s.order_id
+                 WHERE s.bundle_id=? AND o.del_flag=false AND o.status NOT IN ('CANCELLED','REJECTED')
+                """, Integer.class, bundle.getId());
+        return sold == null ? 0 : sold;
+    }
+
+    private boolean isAvailableNow(ProductBundle bundle, LocalDateTime now, int sold) {
         if (bundle.getStatus() != ProductBundleStatus.ACTIVE) return false;
+        if (bundle.getSalesLimit() != null && sold >= bundle.getSalesLimit()) return false;
         if (bundle.getId() != null && scheduleService.hasBundleSchedule(bundle.getId())) {
             return scheduleService.isBundleScheduledNow(bundle.getId(), now);
         }
@@ -62,11 +79,15 @@ public class ProductBundleService {
 
     private ProductBundleResponse response(ProductBundle bundle, LocalDateTime now) {
         ProductBundleResponse base = ProductBundleResponse.from(bundle, now);
+        int sold = soldQuantity(bundle);
+        Integer remaining = bundle.getSalesLimit() == null ? null : Math.max(0, bundle.getSalesLimit() - sold);
+        boolean limitReached = bundle.getSalesLimit() != null && sold >= bundle.getSalesLimit();
         boolean configured = bundle.getId() != null && scheduleService.hasBundleSchedule(bundle.getId());
         boolean published = bundle.getId() != null && scheduleService.hasPublishedBundleSchedule(bundle.getId());
         return new ProductBundleResponse(base.id(), base.name(), base.description(), base.imageId(), base.imageUrl(),
-                base.bundlePrice(), base.standalonePrice(), base.savingAmount(), base.startsAt(), base.endsAt(),
-                base.status(), configured, published, isAvailableNow(bundle, now), base.items());
+                base.bundlePrice(), base.standalonePrice(), base.savingAmount(), base.salesLimit(), base.perCustomerLimit(), sold, remaining, limitReached,
+                base.startsAt(), base.endsAt(), base.status(), limitReached ? "Đã đạt giới hạn số lượng combo được bán" : base.statusReason(),
+                configured, published, isAvailableNow(bundle, now, sold), base.items());
     }
 
     @Transactional(readOnly = true)
@@ -94,6 +115,14 @@ public class ProductBundleService {
     }
 
     @Transactional(readOnly = true)
+    public List<ProductBundleResponse> recommendBundlesForCoffee(Long coffeeId) {
+        if (coffeeId == null) return List.of();
+        return findPublicBundles().stream()
+                .filter(bundle -> bundle.items().stream().anyMatch(item -> item.coffee().id().equals(coffeeId)))
+                .limit(4).toList();
+    }
+
+    @Transactional(readOnly = true)
     public ProductBundleResponse findById(Long id) {
         return response(getBundle(id), ShopTime.now());
     }
@@ -111,7 +140,9 @@ public class ProductBundleService {
         apply(bundle, request);
         replaceItems(bundle, request.items());
         validateMandatoryPrice(bundle);
-        return response(bundleRepository.save(bundle), ShopTime.now());
+        bundle = bundleRepository.saveAndFlush(bundle);
+        history.record("BUNDLE", bundle.getId(), "CREATE", null, snapshot(bundle), "Tạo combo");
+        return response(bundle, ShopTime.now());
     }
 
     @Transactional
@@ -127,9 +158,12 @@ public class ProductBundleService {
         if (bundle.getStatus() == ProductBundleStatus.ACTIVE) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Tạm dừng combo trước khi sửa");
         }
+        Map<String, Object> before = snapshot(bundle);
         apply(bundle, request);
         replaceItems(bundle, request.items());
         validateMandatoryPrice(bundle);
+        bundleRepository.flush();
+        history.record("BUNDLE", bundle.getId(), "UPDATE", before, snapshot(bundle), "Sửa thông tin, thành phần hoặc giá combo");
         return response(bundle, ShopTime.now());
     }
 
@@ -151,7 +185,10 @@ public class ProductBundleService {
                 .collect(Collectors.toCollection(ArrayList::new));
         candidateComponents.add(componentKey(request.coffeeId(), request.quantity()));
         validateUniqueConfiguration(bundleId, candidateComponents);
+        Map<String, Object> before = snapshot(bundle);
         bundle.getItems().add(toItem(bundle, request));
+        bundleRepository.flush();
+        history.record("BUNDLE", bundle.getId(), "UPDATE_COMPONENTS", before, snapshot(bundle), "Thêm món vào combo");
         return response(bundle, ShopTime.now());
     }
 
@@ -171,7 +208,10 @@ public class ProductBundleService {
                 .collect(Collectors.toCollection(ArrayList::new));
         candidateComponents.add(componentKey(request.coffeeId(), request.quantity()));
         validateUniqueConfiguration(bundleId, candidateComponents);
+        Map<String, Object> before = snapshot(bundle);
         applyItem(item, request);
+        bundleRepository.flush();
+        history.record("BUNDLE", bundle.getId(), "UPDATE_COMPONENTS", before, snapshot(bundle), "Sửa thành phần combo");
         return response(bundle, ShopTime.now());
     }
 
@@ -185,8 +225,11 @@ public class ProductBundleService {
                 .map(existing -> componentKey(existing.getCoffee().getId(), existing.getQuantity()))
                 .collect(Collectors.toCollection(ArrayList::new));
         validateUniqueConfiguration(bundleId, candidateComponents);
+        Map<String, Object> before = snapshot(bundle);
         item.softDelete();
         bundle.getItems().remove(item);
+        bundleRepository.flush();
+        history.record("BUNDLE", bundle.getId(), "UPDATE_COMPONENTS", before, snapshot(bundle), "Xóa món khỏi combo");
         return response(bundle, ShopTime.now());
     }
 
@@ -212,22 +255,33 @@ public class ProductBundleService {
         validateUniqueConfiguration(bundle.getId(), bundle.getItems().stream()
                 .map(item -> componentKey(item.getCoffee().getId(), item.getQuantity())).toList());
         validateMandatoryPrice(bundle);
+        Map<String, Object> before = snapshot(bundle);
         bundle.setStatus(ProductBundleStatus.ACTIVE);
+        bundle.setStatusReason(null);
+        bundleRepository.flush();
+        history.record("BUNDLE", bundle.getId(), "ACTIVATE", before, snapshot(bundle), "Kích hoạt combo");
         return response(bundle, ShopTime.now());
     }
 
     @Transactional
     public ProductBundleResponse pause(Long id) {
         ProductBundle bundle = getBundle(id);
+        Map<String, Object> before = snapshot(bundle);
         bundle.setStatus(ProductBundleStatus.PAUSED);
+        bundle.setStatusReason(null);
+        bundleRepository.flush();
+        history.record("BUNDLE", bundle.getId(), "PAUSE", before, snapshot(bundle), "Tạm dừng combo");
         return response(bundle, ShopTime.now());
     }
 
     @Transactional
     public void delete(Long id) {
         ProductBundle bundle = getBundle(id);
+        Map<String, Object> before = snapshot(bundle);
         bundle.getItems().forEach(ProductBundleItem::softDelete);
         bundle.softDelete();
+        bundleRepository.flush();
+        history.record("BUNDLE", bundle.getId(), "DELETE", before, null, "Xóa combo");
     }
 
     @Transactional(readOnly = true)
@@ -272,6 +326,33 @@ public class ProductBundleService {
         BigDecimal estimatedSavingGiven = standalonePrice.subtract(bundle.getBundlePrice())
                 .multiply(BigDecimal.valueOf(estimatedSoldQuantity));
 
+        // Use the latest ingredient-cost snapshot at or before each completed order, so historical
+        // profit is evaluated using the cost that applied when the combo was sold.
+        StringBuilder costSql = new StringBuilder("""
+                SELECT COALESCE(SUM(c.quantity * cost.unit_cost),0),
+                       COUNT(*) FILTER (WHERE cost.unit_cost IS NOT NULL), COUNT(*)
+                  FROM order_bundle_components c
+                  JOIN order_bundle_sales s ON s.id=c.sale_id
+                  JOIN orders o ON o.id=s.order_id AND o.status='COMPLETED' AND o.del_flag=false
+                  LEFT JOIN LATERAL (
+                      SELECT cs.unit_cost FROM coffee_cost_snapshots cs
+                       WHERE cs.coffee_id=c.coffee_id AND cs.computed_at<=o.ordered_at
+                       ORDER BY cs.computed_at DESC, cs.id DESC LIMIT 1
+                  ) cost ON true
+                 WHERE s.bundle_id=:bundleId
+                """);
+        if (from != null) costSql.append(" AND o.ordered_at>=:fromTime");
+        if (to != null) costSql.append(" AND o.ordered_at<=:toTime");
+        var costQuery=entityManager.createNativeQuery(costSql.toString()).setParameter("bundleId",id);
+        if(from!=null) costQuery.setParameter("fromTime",from);
+        if(to!=null) costQuery.setParameter("toTime",to);
+        Object[] costTotals=(Object[])costQuery.getSingleResult();
+        BigDecimal estimatedCost=(BigDecimal)costTotals[0];
+        long costRows=((Number)costTotals[1]).longValue(), componentRows=((Number)costTotals[2]).longValue();
+        double costCoveragePercent=componentRows==0?0d:100d*costRows/componentRows;
+        boolean profitAvailable=componentRows>0&&costRows==componentRows;
+        BigDecimal grossProfit=profitAvailable?realRevenue.subtract(estimatedCost):null;
+
         List<ProductBundleAnalyticsResponse.ComponentSales> components = items.stream()
                 .map(item -> {
                     SalesSummary summary = sales.getOrDefault(item.getCoffee().getId(), SalesSummary.ZERO);
@@ -282,7 +363,27 @@ public class ProductBundleService {
                 .toList();
 
         return new ProductBundleAnalyticsResponse(bundle.getId(), bundle.getName(), from, to, estimatedSoldQuantity,
-                estimatedRevenue, standalonePrice, bundle.getBundlePrice(), estimatedSavingGiven, components);
+                estimatedRevenue, standalonePrice, bundle.getBundlePrice(), estimatedSavingGiven,
+                estimatedCost, grossProfit, costCoveragePercent, profitAvailable, components);
+    }
+
+    private Map<String, Object> snapshot(ProductBundle bundle) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("name", bundle.getName());
+        state.put("description", bundle.getDescription());
+        state.put("bundlePrice", bundle.getBundlePrice());
+        state.put("salesLimit", bundle.getSalesLimit());
+        state.put("perCustomerLimit", bundle.getPerCustomerLimit());
+        state.put("status", bundle.getStatus());
+        state.put("statusReason", bundle.getStatusReason());
+        state.put("startsAt", bundle.getStartsAt());
+        state.put("endsAt", bundle.getEndsAt());
+        state.put("items", bundle.getItems().stream().map(item -> Map.of(
+                "coffeeId", item.getCoffee().getId(), "coffeeName", item.getCoffee().getName(),
+                "quantity", item.getQuantity(), "coffeePrice", item.getCoffee().getPrice(), "optional", item.isOptional(),
+                "choiceGroup", item.getChoiceGroup() == null ? "" : item.getChoiceGroup(),
+                "displayOrder", item.getDisplayOrder())).toList());
+        return state;
     }
 
     private void apply(ProductBundle bundle, ProductBundleRequest request) {
@@ -291,6 +392,8 @@ public class ProductBundleService {
         bundle.setImageId(request.imageId());
         bundle.setImageUrl(blankToNull(request.imageUrl()));
         bundle.setBundlePrice(request.bundlePrice());
+        bundle.setSalesLimit(request.salesLimit());
+        bundle.setPerCustomerLimit(request.perCustomerLimit());
         bundle.setStartsAt(request.startsAt());
         bundle.setEndsAt(request.endsAt());
         // Status changes must pass through activate/pause APIs, never bypass activation validation.

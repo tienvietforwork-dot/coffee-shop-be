@@ -9,7 +9,8 @@ import java.util.List;
  * {@code usedIn}: coffees whose active recipe uses the material, with the quantity per cup (only on the list).
  * {@code cupsLeft}: số ly pha được ít nhất trong các món dùng nguyên liệu này (null khi không món nào dùng).
  */
-public record MaterialResponse(Long id, String name, String unit, BigDecimal quantity, Integer cupsLeft, List<Usage> usedIn) {
+public record MaterialResponse(Long id, String name, String unit, BigDecimal quantity, Integer cupsLeft, List<Usage> usedIn,
+                               BigDecimal unitCost) {
 
     /** kind is always "COFFEE" */
     public record Usage(String kind, Long id, String name, BigDecimal quantity) {
@@ -28,6 +29,6 @@ public record MaterialResponse(Long id, String name, String unit, BigDecimal qua
                 cups = cups == null ? n : Math.min(cups, n);
             }
         }
-        return new MaterialResponse(m.getId(), m.getName(), m.getUnit(), m.getQuantity(), cups, usedIn);
+        return new MaterialResponse(m.getId(), m.getName(), m.getUnit(), m.getQuantity(), cups, usedIn, m.getUnitCost());
     }
 }

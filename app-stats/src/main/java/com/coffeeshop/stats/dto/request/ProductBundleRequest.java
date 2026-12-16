@@ -20,6 +20,8 @@ public record ProductBundleRequest(
         @Min(value = 1, message = "Mã ảnh phải là số dương") Long imageId,
         @Size(max = 500) String imageUrl,
         @NotNull @DecimalMin("0.01") BigDecimal bundlePrice,
+        @Min(value = 1, message = "Giới hạn bán phải lớn hơn 0") Integer salesLimit,
+        @Min(value = 1, message = "Giới hạn mỗi khách phải lớn hơn 0") Integer perCustomerLimit,
         LocalDateTime startsAt,
         LocalDateTime endsAt,
         ProductBundleStatus status,

@@ -19,6 +19,7 @@ import java.util.List;
 public class PublicMerchandisingController {
     private final ProductPlacementService placementService;
     private final ProductBundleService bundleService;
+    private final com.coffeeshop.stats.service.ProductPlacementTrackingService trackingService;
 
     @GetMapping("/placements")
     public List<ProductPlacementResponse> placements(@RequestParam(required = false) ProductPlacementSection section) {
@@ -28,5 +29,16 @@ public class PublicMerchandisingController {
     @GetMapping("/bundles")
     public List<ProductBundleResponse> bundles() {
         return bundleService.findPublicBundles();
+    }
+
+    @GetMapping("/bundles/recommendations")
+    public List<ProductBundleResponse> bundleRecommendations(@RequestParam Long coffeeId) {
+        return bundleService.recommendBundlesForCoffee(coffeeId);
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/placements/events")
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    public void placementEvent(@org.springframework.web.bind.annotation.RequestBody com.coffeeshop.stats.service.ProductPlacementTrackingService.Event event) {
+        trackingService.record(event);
     }
 }

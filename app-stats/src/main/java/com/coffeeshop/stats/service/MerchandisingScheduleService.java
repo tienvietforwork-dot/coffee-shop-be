@@ -1,6 +1,7 @@
 package com.coffeeshop.stats.service;
 
 import com.coffeeshop.stats.entity.*;
+import com.coffeeshop.stats.dto.response.ProductPlacementResponse;
 import com.coffeeshop.stats.entity.enums.CoffeeStatus;
 import com.coffeeshop.stats.entity.repository.*;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +17,8 @@ public class MerchandisingScheduleService {
     private final MerchandisingScheduleRepository schedules;
     private final CoffeeRepository coffees;
     private final com.coffeeshop.stats.repository.ProductBundleRepository bundles;
+    private final ProductPlacementService placements;
+    private final MerchandisingChangeHistoryService history;
     private static final ZoneId SHOP_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final Set<String> SECTIONS = Set.of("HOME","FEATURED","BEST_SELLER","NEW_ARRIVAL","RECOMMENDED");
     private static final Set<String> SLOTS = Set.of("MORNING","AFTERNOON","WEEKEND");
@@ -99,14 +102,51 @@ public class MerchandisingScheduleService {
     }
     private LocalDateTime now(){return LocalDateTime.now(SHOP_ZONE);}
     @Transactional(readOnly=true) public List<Map<String,Object>> list(){LocalDateTime t=now();return schedules.findAllByOrderByPriorityDescIdDesc().stream().map(r->output(r,t)).toList();}
-    @Transactional public Map<String,Object> create(Input x){MerchandisingSchedule r=new MerchandisingSchedule();apply(r,x);return output(schedules.saveAndFlush(r),now());}
-    @Transactional public Map<String,Object> update(long id,Input x){MerchandisingSchedule r=require(id);if("PUBLISHED".equals(r.getStatus()))throw bad("Thu hồi lịch trước khi chỉnh sửa");apply(r,x);return output(schedules.saveAndFlush(r),now());}
-    @Transactional public Map<String,Object> publish(long id){MerchandisingSchedule r=require(id);if(!SLOTS.contains(r.getSlot()))throw bad("Khung lịch cũ không còn hỗ trợ; hãy sửa lịch và chọn buổi sáng, buổi chiều hoặc cuối tuần");if(!r.getEndsAt().isAfter(now()))throw bad("Không thể công bố lịch hết hạn");if(r.getCoffee()!=null&&(r.getCoffee().getStatus()!=CoffeeStatus.AVAILABLE||r.getCoffee().isAutoSoldOut()))throw bad("Sản phẩm không sẵn bán");checkConflict(r);r.setStatus("PUBLISHED");return output(schedules.saveAndFlush(r),now());}
-    @Transactional public Map<String,Object> unpublish(long id){MerchandisingSchedule r=require(id);r.setStatus("DRAFT");return output(schedules.saveAndFlush(r),now());}
-    @Transactional public void delete(long id){MerchandisingSchedule r=require(id);if("PUBLISHED".equals(r.getStatus()))throw bad("Thu hồi lịch trước khi xóa");schedules.delete(r);}
+    @Transactional public Map<String,Object> create(Input x){MerchandisingSchedule r=new MerchandisingSchedule();apply(r,x);r=schedules.saveAndFlush(r);history.record("SCHEDULE",r.getId(),"CREATE",null,snapshot(r),"Tạo lịch trưng bày");return output(r,now());}
+    @Transactional public Map<String,Object> update(long id,Input x){MerchandisingSchedule r=require(id);if("PUBLISHED".equals(r.getStatus()))throw bad("Thu hồi lịch trước khi chỉnh sửa");Map<String,Object> before=snapshot(r);apply(r,x);r=schedules.saveAndFlush(r);history.record("SCHEDULE",r.getId(),"UPDATE",before,snapshot(r),"Sửa lịch trưng bày");return output(r,now());}
+    @Transactional public Map<String,Object> publish(long id){MerchandisingSchedule r=require(id);if(!SLOTS.contains(r.getSlot()))throw bad("Khung lịch cũ không còn hỗ trợ; hãy sửa lịch và chọn buổi sáng, buổi chiều hoặc cuối tuần");if(!r.getEndsAt().isAfter(now()))throw bad("Không thể công bố lịch hết hạn");if(r.getCoffee()!=null&&(r.getCoffee().getStatus()!=CoffeeStatus.AVAILABLE||r.getCoffee().isAutoSoldOut()))throw bad("Sản phẩm không sẵn bán");checkConflict(r);Map<String,Object> before=snapshot(r);r.setStatus("PUBLISHED");r=schedules.saveAndFlush(r);history.record("SCHEDULE",r.getId(),"PUBLISH",before,snapshot(r),"Công bố lịch trưng bày");return output(r,now());}
+    @Transactional public Map<String,Object> unpublish(long id){MerchandisingSchedule r=require(id);Map<String,Object> before=snapshot(r);r.setStatus("DRAFT");r=schedules.saveAndFlush(r);history.record("SCHEDULE",r.getId(),"UNPUBLISH",before,snapshot(r),"Thu hồi lịch trưng bày");return output(r,now());}
+    @Transactional public void delete(long id){MerchandisingSchedule r=require(id);if("PUBLISHED".equals(r.getStatus()))throw bad("Thu hồi lịch trước khi xóa");history.record("SCHEDULE",r.getId(),"DELETE",snapshot(r),null,"Xóa lịch trưng bày");schedules.delete(r);}
     @Transactional(readOnly=true) public List<Map<String,Object>> preview(long id){MerchandisingSchedule r=require(id);return List.of(output(r,now()));}
-    @Transactional(readOnly=true) public List<Map<String,Object>> publicNow(){LocalDateTime t=now();Set<String> seen=new HashSet<>();List<Map<String,Object>> result=new ArrayList<>();for(MerchandisingSchedule r:schedules.findAllByOrderByPriorityDescIdDesc()){Coffee c=r.getCoffee();if(c==null)continue;String key=r.getSection()+":"+c.getId();if(matches(r,t)&&c.getStatus()==CoffeeStatus.AVAILABLE&&!c.isAutoSoldOut()&&seen.add(key))result.add(output(r,t));}return result;}
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> publicNow(){
+        LocalDateTime t=now();
+        Set<String> seen=new HashSet<>();
+        Map<Long,Integer> appearances=new HashMap<>();
+        Map<Long,Integer> caps=new HashMap<>();
+        for(ProductPlacementResponse placement:placements.findPublicRules(null)){
+            Long coffeeId=placement.coffee().id();
+            appearances.merge(coffeeId,1,Integer::sum);
+            if(placement.appearanceLimit()!=null)caps.merge(coffeeId,placement.appearanceLimit(),Math::min);
+        }
+        List<Map<String,Object>> result=new ArrayList<>();
+        for(MerchandisingSchedule r:schedules.findAllByOrderByPriorityDescIdDesc()){
+            Coffee coffee=r.getCoffee();
+            if(coffee==null||!matches(r,t)||coffee.getStatus()!=CoffeeStatus.AVAILABLE||coffee.isAutoSoldOut())continue;
+            String key=r.getSection()+":"+coffee.getId();
+            int count=appearances.getOrDefault(coffee.getId(),0);
+            Integer limit=caps.get(coffee.getId());
+            if((limit!=null&&count>=limit)||!seen.add(key))continue;
+            appearances.put(coffee.getId(),count+1);
+            result.add(output(r,t));
+        }
+        return result;
+    }
     @Transactional(readOnly=true) public boolean hasBundleSchedule(Long bundleId){return schedules.existsByProductBundle_Id(bundleId);}
     @Transactional(readOnly=true) public boolean hasPublishedBundleSchedule(Long bundleId){return schedules.existsByProductBundle_IdAndStatus(bundleId,"PUBLISHED");}
     @Transactional(readOnly=true) public boolean isBundleScheduledNow(Long bundleId,LocalDateTime at){return schedules.findAllByProductBundle_Id(bundleId).stream().anyMatch(schedule->matches(schedule,at));}
+
+    private Map<String,Object> snapshot(MerchandisingSchedule schedule){
+        Map<String,Object> state=new LinkedHashMap<>();
+        state.put("name",schedule.getName());
+        state.put("targetType",schedule.getProductBundle()==null?"COFFEE":"BUNDLE");
+        state.put("targetId",schedule.getProductBundle()==null
+                ?(schedule.getCoffee()==null?null:schedule.getCoffee().getId()):schedule.getProductBundle().getId());
+        state.put("targetName",schedule.getProductBundle()==null
+                ?(schedule.getCoffee()==null?null:schedule.getCoffee().getName()):schedule.getProductBundle().getName());
+        state.put("section",schedule.getSection());state.put("slot",schedule.getSlot());state.put("priority",schedule.getPriority());
+        state.put("startsAt",schedule.getStartsAt());state.put("endsAt",schedule.getEndsAt());
+        state.put("weekdays",decode(schedule.getWeekdays()));state.put("months",decode(schedule.getMonths()));state.put("status",schedule.getStatus());
+        return state;
+    }
 }
