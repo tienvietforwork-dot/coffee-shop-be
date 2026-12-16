@@ -40,14 +40,14 @@ public class StatsDailySnapshotService {
                 .addValue("reportDate", date)
                 .addValue("from", date.atStartOfDay())
                 .addValue("to", date.plusDays(1).atStartOfDay());
-        return jdbc.queryForMap("""
+        return jdbc.queryForMap(RevenueSql.expand("""
                 INSERT INTO public.stats_daily_snapshots
                     (report_date, completed_orders, revenue, average_order_value,
                      customers, cancelled_orders, cancel_rate, generated_at)
                 SELECT :reportDate,
                        COUNT(*) FILTER (WHERE o.status = 'COMPLETED')::bigint,
-                       COALESCE(SUM(o.total_amount) FILTER (WHERE o.status = 'COMPLETED'), 0),
-                       COALESCE(ROUND(AVG(o.total_amount) FILTER (WHERE o.status = 'COMPLETED')), 0),
+                       COALESCE(SUM(net_paid(o)) FILTER (WHERE o.status IN ('COMPLETED', 'NO_SHOW')), 0),
+                       COALESCE(ROUND(AVG(net_paid(o)) FILTER (WHERE o.status = 'COMPLETED')), 0),
                        COUNT(DISTINCT o.customer_id) FILTER (
                            WHERE o.status = 'COMPLETED' AND o.customer_id IS NOT NULL)::bigint,
                        COUNT(*) FILTER (WHERE o.status IN ('CANCELLED', 'REJECTED'))::bigint,
@@ -69,7 +69,7 @@ public class StatsDailySnapshotService {
                           average_order_value AS "averageOrderValue", customers,
                           cancelled_orders AS "cancelledOrders", cancel_rate AS "cancelRate",
                           generated_at AS "generatedAt"
-                """, params.addValue("generatedAt", ShopTime.now()));
+                """), params.addValue("generatedAt", ShopTime.now()));
     }
 
     private void validateRange(LocalDate from, LocalDate to) {

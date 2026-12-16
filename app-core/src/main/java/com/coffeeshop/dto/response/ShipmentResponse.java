@@ -17,7 +17,7 @@ public record ShipmentResponse(Long id, Long orderId, String orderCode, OrderSta
                                BigDecimal shippingFee, ShipmentStatus status, LocalDateTime deliveredAt, String note,
                                Long shipperId, String shipperName, String shipperPhone, LocalDateTime assignedAt,
                                LocalDateTime pickedUpAt, LocalDateTime pickupTime, BigDecimal orderTotal, boolean paid,
-                               String orderNote) {
+                               String orderNote, Double lat, Double lng) {
     public static ShipmentResponse from(Shipment s) {
         var o = s.getOrder();
         var shipper = s.getShipper();
@@ -28,7 +28,7 @@ public record ShipmentResponse(Long id, Long orderId, String orderCode, OrderSta
                 s.getDistanceKm(), s.getZoneName(), s.getShippingFee(), s.getStatus(), s.getDeliveredAt(), s.getNote(),
                 shipper == null ? null : shipper.getId(), shipper == null ? null : shipper.getFullName(),
                 shipper == null ? null : shipper.getPhone(), s.getAssignedAt(), s.getPickedUpAt(), o.getPickupTime(),
-                o.getTotalAmount(), paid, o.getNote());
+                o.getTotalAmount(), paid, o.getNote(), s.getAddress().getLat(), s.getAddress().getLng());
     }
 
     /** one line of the delivery's history */

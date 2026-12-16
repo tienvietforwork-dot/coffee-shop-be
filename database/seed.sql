@@ -136,8 +136,22 @@ INSERT INTO materials (name, unit) VALUES
  ('Sả cây', 'g'),
  ('Whipping cream', 'ml'),
  ('Muối', 'g');
--- số lượng mẫu ban đầu (đủ pha vài chục ly mỗi món)
-UPDATE materials SET quantity = CASE unit WHEN 'quả' THEN 60 WHEN 'g' THEN 5000 ELSE 10000 END;
+-- đơn vị tính dùng chung
+INSERT INTO units (name) VALUES ('g'), ('kg'), ('ml'), ('l'), ('quả'), ('gói'), ('hộp'), ('chai');
+-- quy cách đóng gói mẫu: túi 1 kg / hộp 1 lít / khay 30 quả
+INSERT INTO material_packages (material_id, name, size)
+SELECT id, CASE unit WHEN 'quả' THEN 'Khay 30 quả' WHEN 'g' THEN 'Túi 1kg' ELSE 'Hộp 1 lít' END,
+       CASE unit WHEN 'quả' THEN 30 ELSE 1000 END
+FROM materials;
+-- lô mẫu ban đầu (đủ pha vài chục ly mỗi món): 2 khay trứng / 5 túi / 10 hộp, hạn khác nhau để thấy cảnh báo
+INSERT INTO material_batches (code, receipt_code, material_id, package_id, package_name, package_size, package_count,
+                              quantity, remaining, expiry_date, received_date, note)
+SELECT 'L-SEED-' || m.id, 'PN-SEED', m.id, p.id, p.name, p.size, n.cnt, p.size * n.cnt, p.size * n.cnt,
+       CURRENT_DATE + CASE m.unit WHEN 'quả' THEN 5 WHEN 'ml' THEN 10 ELSE 180 END, CURRENT_DATE, 'Dữ liệu mẫu'
+FROM materials m JOIN material_packages p ON p.material_id = m.id
+CROSS JOIN LATERAL (SELECT CASE m.unit WHEN 'quả' THEN 2 WHEN 'g' THEN 5 ELSE 10 END AS cnt) n;
+UPDATE materials m SET quantity = b.remaining, consuming_batch_id = b.id
+FROM material_batches b WHERE b.material_id = m.id;
 
 INSERT INTO recipes (coffee_id, brew_method, version, brew_time_min, description, is_active)
 SELECT c.id, v.bm, 1, v.t, v.d, TRUE FROM (VALUES
@@ -244,10 +258,20 @@ SELECT r.id, v.n, v.s FROM (VALUES
 ) AS v(coffee, n, s)
 JOIN coffees c ON c.name = v.coffee JOIN recipes r ON r.coffee_id = c.id AND r.is_active;
 
-INSERT INTO dining_tables (table_no, qr_code, floor, area, capacity) VALUES
+INSERT INTO table_floors (name, sort_order) VALUES ('Tầng trệt', 1), ('Lầu 1', 2);
+INSERT INTO table_areas (floor_id, name, sort_order)
+SELECT f.id, v.area, v.ord FROM (VALUES
+ ('Tầng trệt','Trong nhà',1), ('Tầng trệt','Sân vườn',2), ('Lầu 1','Ban công',1)
+) v(floor, area, ord) JOIN table_floors f ON f.name = v.floor;
+INSERT INTO dining_tables (table_no, qr_code, floor_id, area_id, capacity)
+SELECT v.no, v.qr, f.id, a.id, v.cap FROM (VALUES
  ('B01','tbl-b01-7f3k2m','Tầng trệt','Trong nhà',2), ('B02','tbl-b02-9q4x1p','Tầng trệt','Trong nhà',4),
  ('B03','tbl-b03-2h8n5r','Tầng trệt','Trong nhà',4), ('B04','tbl-b04-6w1c7v','Tầng trệt','Sân vườn',6),
- ('B05','tbl-b05-3j9t4y','Tầng trệt','Sân vườn',4), ('B06','tbl-b06-8d2z6s','Lầu 1','Ban công',2);
+ ('B05','tbl-b05-3j9t4y','Tầng trệt','Sân vườn',4), ('B06','tbl-b06-8d2z6s','Lầu 1','Ban công',2)
+) v(no, qr, floor, area, cap)
+JOIN table_floors f ON f.name = v.floor
+JOIN table_areas a ON a.floor_id = f.id AND a.name = v.area
+ORDER BY v.no;
 
 INSERT INTO promotions (name, description, apply_scope, discount_percent, min_order_amount, start_date, end_date, status) VALUES
  ('Giảm 10% đơn từ 150K', 'Áp dụng cho mọi đơn từ 150.000đ', 'ORDER', 10, 150000,

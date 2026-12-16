@@ -61,9 +61,9 @@ public class StatsAnalyticsService {
         String sql = """
                 SELECT
                     COUNT(*) FILTER (WHERE o.status = 'COMPLETED')::bigint AS orders,
-                    COALESCE(SUM(o.total_amount) FILTER (WHERE o.status = 'COMPLETED'), 0) AS revenue,
+                    COALESCE(SUM(net_paid(o)) FILTER (WHERE o.status IN ('COMPLETED', 'NO_SHOW')), 0) AS revenue,
                     COALESCE(SUM(o.discount_amount) FILTER (WHERE o.status = 'COMPLETED'), 0) AS discount,
-                    COALESCE(ROUND(AVG(o.total_amount) FILTER (WHERE o.status = 'COMPLETED')), 0) AS "avgOrderValue",
+                    COALESCE(ROUND(AVG(net_paid(o)) FILTER (WHERE o.status = 'COMPLETED')), 0) AS "avgOrderValue",
                     COUNT(DISTINCT o.customer_id) FILTER (WHERE o.status = 'COMPLETED' AND o.customer_id IS NOT NULL)::bigint AS customers,
                     CASE WHEN COUNT(*) = 0 THEN 0
                          ELSE COUNT(*) FILTER (WHERE o.status IN ('CANCELLED', 'REJECTED'))::numeric / COUNT(*)
@@ -71,7 +71,7 @@ public class StatsAnalyticsService {
                 FROM public.orders o
                 WHERE o.del_flag = false AND o.ordered_at >= :from AND o.ordered_at < :to
                 """ + orderFilters("o", channel, orderType);
-        return jdbc.queryForMap(sql, p);
+        return jdbc.queryForMap(RevenueSql.expand(sql), p);
     }
 
     public List<Map<String, Object>> revenue(LocalDate from, LocalDate to, String granularity,
@@ -84,15 +84,15 @@ public class StatsAnalyticsService {
         String format = "month".equals(bucket) ? "YYYY-MM" : "YYYY-MM-DD";
         String sql = """
                 SELECT to_char(date_trunc(:bucket, o.ordered_at), :format) AS date,
-                       COUNT(*)::bigint AS orders,
-                       COALESCE(SUM(o.total_amount), 0) AS revenue,
-                       COALESCE(SUM(o.discount_amount), 0) AS discount
+                       COUNT(*) FILTER (WHERE o.status = 'COMPLETED')::bigint AS orders,
+                       COALESCE(SUM(net_paid(o)), 0) AS revenue,
+                       COALESCE(SUM(o.discount_amount) FILTER (WHERE o.status = 'COMPLETED'), 0) AS discount
                 FROM public.orders o
-                WHERE o.status = 'COMPLETED' AND o.del_flag = false
+                WHERE o.status IN ('COMPLETED', 'NO_SHOW') AND o.del_flag = false
                   AND o.ordered_at >= :from AND o.ordered_at < :to
                 """ + orderFilters("o", channel, orderType) + " GROUP BY 1 ORDER BY 1";
         p.addValue("bucket", bucket).addValue("format", format);
-        return jdbc.queryForList(sql, p);
+        return jdbc.queryForList(RevenueSql.expand(sql), p);
     }
 
     public List<Map<String, Object>> topCoffees(LocalDate from, LocalDate to, Long categoryId, int limit,
@@ -122,13 +122,13 @@ public class StatsAnalyticsService {
 
     public List<Map<String, Object>> channels(LocalDate from, LocalDate to, String channel, String orderType) {
         var p = filters(period(from, to), channel, orderType);
-        return jdbc.queryForList("""
-                SELECT o.channel AS channel, COUNT(*)::bigint AS orders,
-                       COALESCE(SUM(o.total_amount), 0) AS revenue
+        return jdbc.queryForList(RevenueSql.expand("""
+                SELECT o.channel AS channel, COUNT(*) FILTER (WHERE o.status = 'COMPLETED')::bigint AS orders,
+                       COALESCE(SUM(net_paid(o)), 0) AS revenue
                 FROM public.orders o
-                WHERE o.status = 'COMPLETED' AND o.del_flag = false
+                WHERE o.status IN ('COMPLETED', 'NO_SHOW') AND o.del_flag = false
                   AND o.ordered_at >= :from AND o.ordered_at < :to
-                """ + orderFilters("o", channel, orderType) + " GROUP BY o.channel ORDER BY revenue DESC, o.channel", p);
+                """ + orderFilters("o", channel, orderType) + " GROUP BY o.channel ORDER BY revenue DESC, o.channel"), p);
     }
 
     public List<Map<String, Object>> hours(LocalDate from, LocalDate to, String channel, String orderType) {

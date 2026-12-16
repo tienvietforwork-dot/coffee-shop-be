@@ -8,7 +8,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /** Hóa đơn điện tử, with the seller block for printing. */
-public record InvoiceResponse(Long id, Long orderId, String orderCode, String kind, Long relatedId, String relatedNo,
+public record InvoiceResponse(Long id, Long orderId, String orderCode, Integer dailyNo, String kind, Long relatedId, String relatedNo,
                               String status, String templateCode, String series, String invoiceNo, String taxAuthorityCode,
                               String lookupCode, String lookupUrl, String sellerName, String sellerTaxCode,
                               String sellerAddress, String buyerName, String buyerCompany, String buyerTaxCode,
@@ -25,7 +25,7 @@ public record InvoiceResponse(Long id, Long orderId, String orderCode, String ki
 
     public static InvoiceResponse from(Invoice i, String sellerName, String sellerTaxCode, String sellerAddress) {
         var r = i.getRelated();
-        return new InvoiceResponse(i.getId(), i.getOrder().getId(), i.getOrder().getOrderCode(), i.getKind(),
+        return new InvoiceResponse(i.getId(), i.getOrder().getId(), i.getOrder().getOrderCode(), i.getOrder().getDailyNo(), i.getKind(),
                 r == null ? null : r.getId(), r == null ? null : r.getInvoiceNo(), i.getStatus(), i.getTemplateCode(),
                 i.getSeries(), i.getInvoiceNo(), i.getTaxAuthorityCode(), i.getLookupCode(), i.getLookupUrl(), sellerName,
                 sellerTaxCode, sellerAddress, i.getBuyerName(), i.getBuyerCompany(), i.getBuyerTaxCode(), i.getBuyerAddress(),

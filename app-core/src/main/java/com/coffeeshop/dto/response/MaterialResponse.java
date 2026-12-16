@@ -1,6 +1,7 @@
 package com.coffeeshop.dto.response;
 
 import com.coffeeshop.entity.Material;
+import com.coffeeshop.entity.MaterialPackage;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -8,6 +9,8 @@ import java.util.List;
 /**
  * {@code usedIn}: coffees whose active recipe uses the material, with the quantity per cup (only on the list).
  * {@code cupsLeft}: số ly pha được ít nhất trong các món dùng nguyên liệu này (null khi không món nào dùng).
+ * {@code packages}: quy cách đóng gói; {@code batches}: các lô còn hàng (hạn gần nhất trước).
+ * {@code expiringBatches} / {@code expiredBatches}: số lô còn hàng sắp hết hạn / đã quá hạn.
  */
 public record MaterialResponse(Long id, String name, String unit, BigDecimal quantity, Integer cupsLeft, List<Usage> usedIn,
                                BigDecimal unitCost) {
@@ -16,11 +19,17 @@ public record MaterialResponse(Long id, String name, String unit, BigDecimal qua
     public record Usage(String kind, Long id, String name, BigDecimal quantity) {
     }
 
-    public static MaterialResponse from(Material m) {
-        return from(m, null);
+    public record Package(Long id, String name, BigDecimal size) {
+        public static Package from(MaterialPackage p) {
+            return new Package(p.getId(), p.getName(), p.getSize());
+        }
     }
 
-    public static MaterialResponse from(Material m, List<Usage> usedIn) {
+    public static MaterialResponse from(Material m) {
+        return from(m, null, List.of(), List.of());
+    }
+
+    public static MaterialResponse from(Material m, List<Usage> usedIn, List<MaterialPackage> packages, List<MaterialBatchResponse> batches) {
         Integer cups = null;
         if (usedIn != null) {
             for (Usage u : usedIn) {

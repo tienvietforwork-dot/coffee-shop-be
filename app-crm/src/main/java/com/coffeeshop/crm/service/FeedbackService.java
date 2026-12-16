@@ -93,25 +93,9 @@ public class FeedbackService {
         feedbackRequest.setCustomerId(customer.getId());
         feedbackRequest.setTopic(request.getTopic() == null ? null : request.getTopic().trim());
         feedbackRequest.setContent(request.getContent().trim());
-        if (request.getSatisfactionScore() != null) {
-            feedbackRequest.setSentiment(request.getSatisfactionScore() <= 2 ? "NEGATIVE"
-                    : request.getSatisfactionScore() == 3 ? "NEUTRAL" : "POSITIVE");
-        }
-        Feedback feedback = create(feedbackRequest);
-        if (request.getSatisfactionScore() != null || request.getRecommendationScore() != null
-                || (request.getSurveyChoices() != null && !request.getSurveyChoices().isEmpty())) {
-            try {
-                jdbcTemplate.update("""
-                        insert into customer_surveys (feedback_id, customer_id, question, answer, recommendation_score, satisfaction_score)
-                        values (?, ?, ?, ?, ?, ?)
-                        """, feedback.getId(), customer.getId(), "Mức độ hài lòng và lý do trải nghiệm",
-                        objectMapper.writeValueAsString(request.getSurveyChoices() == null ? List.of() : request.getSurveyChoices()),
-                        request.getRecommendationScore(), request.getSatisfactionScore());
-            } catch (Exception e) {
-                throw new IllegalStateException("Không lưu được câu trả lời khảo sát", e);
-            }
-        }
-        return feedback;
+        // Public feedback is for comments/complaints. CSAT/NPS answers are collected
+        // only by the authenticated customer survey so a customer is not counted twice.
+        return create(feedbackRequest);
     }
 
     @Transactional

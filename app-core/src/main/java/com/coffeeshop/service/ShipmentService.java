@@ -121,7 +121,8 @@ public class ShipmentService {
                 if (request.note() == null || request.note().isBlank()) throw new BadRequestException("Nhập lý do giao không thành công");
                 s.setStatus(ShipmentStatus.FAILED);
                 event(s, ShipmentStatus.FAILED, request.note().trim());
-                notificationService.notifyOrderChanged(OrderResponse.from(s.getOrder()));
+                // giao không thành công: khách bùng — không tính doanh thu phần chưa thu, nguyên liệu ghi hao hụt
+                orderService.markNoShow(orderId, "Giao không thành công: " + request.note().trim());
             }
             default -> throw new BadRequestException("Trạng thái không hợp lệ");
         }
@@ -193,7 +194,7 @@ public class ShipmentService {
 
         List<Stop> located = new ArrayList<>(), unlocated = new ArrayList<>();
         for (Shipment s : shipments) {
-            DeliveryFeeService.Located loc = deliveryFeeService.locateOrNull(s.getAddress().getAddress());
+            DeliveryFeeService.Located loc = deliveryFeeService.locateOrNull(s.getAddress());
             DistanceGateway.Point p = loc == null ? null : loc.point();
             Stop stop = new Stop(s.getId(), s.getOrder().getOrderCode(), s.getAddress().getRecipientName(),
                     s.getAddress().getRecipientPhone(), s.getAddress().getAddress(), p == null ? null : p.lat(), p == null ? null : p.lng(), s.getStatus(),

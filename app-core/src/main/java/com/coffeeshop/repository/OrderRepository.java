@@ -42,6 +42,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     long countByStatusIn(List<OrderStatus> statuses);
 
+    /** số đơn khách đã bùng */
+    long countByCustomerIdAndStatus(Long customerId, OrderStatus status);
+
     /**
      * Đơn đang mở của bàn ({@code tableId} null = mọi bàn): còn đang xử lý, hoặc đã phục vụ xong nhưng chưa thu tiền
      * (khách ngồi bàn trả sau). Bàn trống lại khi không còn đơn nào như vậy.
@@ -56,28 +59,44 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             order by o.orderedAt""")
     List<Order> findOpenAtTables(Long tableId, java.util.Collection<OrderStatus> active);
 
+    /** job cuối ngày: đơn còn mở đặt trước {@code before}, trừ đơn hẹn nhận / giao từ {@code before} trở đi */
     @Query("""
-            select coalesce(sum(o.totalAmount), 0) from Order o
-            where o.status = com.coffeeshop.entity.enums.OrderStatus.COMPLETED
+            select o.id from Order o
+            where o.orderedAt < :before and (o.pickupTime is null or o.pickupTime < :before)
+              and (o.status in :active
+                   or (o.table is not null and o.status = com.coffeeshop.entity.enums.OrderStatus.COMPLETED
+                       and exists (select 1 from Payment p where p.order = o
+                                   and p.status = com.coffeeshop.entity.enums.PaymentStatus.PENDING)))
+            order by o.id""")
+    List<Long> findOpenBefore(LocalDateTime before, java.util.Collection<OrderStatus> active);
+
+    @Query("""
+            select coalesce(sum(p.amount - p.refundAmount), 0) from Payment p join p.order o
+            where o.status in (com.coffeeshop.entity.enums.OrderStatus.COMPLETED, com.coffeeshop.entity.enums.OrderStatus.NO_SHOW)
+              and p.status in (com.coffeeshop.entity.enums.PaymentStatus.PAID, com.coffeeshop.entity.enums.PaymentStatus.REFUNDED)
               and ((o.orderedAt >= :from and o.orderedAt < :to) or (o.pickupTime >= :from and o.pickupTime < :to))
             """)
     BigDecimal revenueBetween(LocalDateTime from, LocalDateTime to);
 
-    /** [tableId, số đơn, doanh thu đơn đã hoàn tất] của các đơn tại bàn đặt trong khoảng — cho màn Bàn & mã QR */
+    /** [tableId, số đơn, doanh thu thực thu (đã thu − đã hoàn, đơn hoàn tất / khách bùng)] của các đơn tại bàn đặt trong khoảng */
     @Query("""
-            select o.table.id, count(o),
-                   coalesce(sum(case when o.status = com.coffeeshop.entity.enums.OrderStatus.COMPLETED then o.totalAmount end), 0)
-            from Order o
+            select o.table.id, count(distinct o),
+                   coalesce(sum(case when o.status in (com.coffeeshop.entity.enums.OrderStatus.COMPLETED, com.coffeeshop.entity.enums.OrderStatus.NO_SHOW)
+                                      and p.status in (com.coffeeshop.entity.enums.PaymentStatus.PAID, com.coffeeshop.entity.enums.PaymentStatus.REFUNDED)
+                                 then p.amount - p.refundAmount end), 0)
+            from Order o left join o.payments p
             where o.table is not null and o.orderedAt >= :from and o.orderedAt < :to
             group by o.table.id""")
     List<Object[]> tableStatsBetween(LocalDateTime from, LocalDateTime to);
 
     /**
-     * [orderId, tableId, orderedAt, status, totalAmount, lúc thu tiền muộn nhất] của đơn tại bàn (không tính hủy / từ chối)
+     * [orderId, tableId, orderedAt, status, thực thu (đã thu − đã hoàn), lúc thu tiền muộn nhất] của đơn tại bàn (không tính hủy / từ chối)
      * đặt trong khoảng — cho thống kê lượt khách. Chỉ lấy cột cần (không nạp entity) để nhanh với nhiều đơn.
      */
     @Query("""
-            select o.id, o.table.id, o.orderedAt, o.status, o.totalAmount,
+            select o.id, o.table.id, o.orderedAt, o.status,
+                   (select coalesce(sum(p2.amount - p2.refundAmount), 0) from Payment p2 where p2.order = o
+                     and p2.status in (com.coffeeshop.entity.enums.PaymentStatus.PAID, com.coffeeshop.entity.enums.PaymentStatus.REFUNDED)),
                    (select max(p.paidAt) from Payment p where p.order = o and p.status = com.coffeeshop.entity.enums.PaymentStatus.PAID)
             from Order o
             where o.table is not null and o.orderedAt >= :from and o.orderedAt < :to

@@ -6,8 +6,9 @@ import org.hibernate.annotations.SQLDelete;
 import org.hibernate.annotations.SQLRestriction;
 
 /**
- * Nguyên liệu dạng thô: tên, đơn vị và số lượng hiện có. Định lượng mỗi ly nằm ở công thức (recipe_materials);
- * bắt đầu pha một đơn thì tự trừ, món thiếu nguyên liệu tự "Hết món" (StockService).
+ * Nguyên liệu dạng thô: tên, đơn vị tính (dùng chung — bảng units), số lượng hiện có = tổng còn lại các lô
+ * ({@link MaterialBatch}). Định lượng mỗi ly nằm ở công thức (recipe_materials); bắt đầu pha một đơn thì tự trừ
+ * từ lô đang tiêu hao, món thiếu nguyên liệu tự "Hết món" (StockService).
  */
 @Getter
 @Setter
@@ -26,7 +27,7 @@ public class Material extends BaseEntity {
     private String name;
     @Column(nullable = false, length = 20)
     private String unit;
-    /** số lượng hiện có, theo {@link #unit} */
+    /** số lượng hiện có, theo {@link #unit} = tổng còn lại các lô (chỉ StockService / MaterialBatchService đổi) */
     @Builder.Default
     @Column(nullable = false, precision = 12, scale = 2)
     private java.math.BigDecimal quantity = java.math.BigDecimal.ZERO;

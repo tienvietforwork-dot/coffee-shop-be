@@ -44,6 +44,10 @@ public class DeliverySetting extends BaseEntity {
     /** nhóm khách CRM (customer_groups.id, phân cách dấu phẩy) được miễn phí giao hàng — VD "Thân thiết", "VIP"; null = không */
     @Column(name = "free_ship_group_ids", length = 255)
     private String freeShipGroupIds;
+    /** khách đã bùng ≥ N đơn thì đặt online / QR phải thanh toán trước; 0 = tắt */
+    @Builder.Default
+    @Column(name = "no_show_limit", nullable = false)
+    private Integer noShowLimit = 2;
 
     public java.util.List<Long> freeShipGroups() {
         if (freeShipGroupIds == null || freeShipGroupIds.isBlank()) return java.util.List.of();
