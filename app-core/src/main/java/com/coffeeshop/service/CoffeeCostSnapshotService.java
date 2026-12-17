@@ -4,18 +4,32 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-/** Stores cost history only when every ingredient in the active recipe has a known unit cost. */
+/**
+ * Stores cost history only when every ingredient in the active recipe has a known unit cost.
+ * Bảng coffee_cost_snapshots do app-stats tạo (sql/20261212_merchandising_uc_completion.sql): chưa có bảng thì bỏ qua.
+ */
 @Service
 @RequiredArgsConstructor
 public class CoffeeCostSnapshotService {
     private final JdbcTemplate jdbc;
+    private volatile Boolean tableExists;
+
+    private boolean ready() {
+        if (tableExists == null) {
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.tables WHERE LOWER(table_name) = 'coffee_cost_snapshots'", Integer.class);
+            tableExists = n != null && n > 0;
+        }
+        return tableExists;
+    }
 
     public void captureCoffee(Long coffeeId) {
-        if (coffeeId == null) return;
+        if (coffeeId == null || !ready()) return;
         jdbc.update(snapshotSql(" AND cc.coffee_id = ?"), coffeeId);
     }
 
     public void captureAllActiveRecipes() {
+        if (!ready()) return;
         jdbc.update(snapshotSql(""));
     }
 

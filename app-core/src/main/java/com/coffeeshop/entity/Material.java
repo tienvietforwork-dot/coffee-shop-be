@@ -31,7 +31,14 @@ public class Material extends BaseEntity {
     @Builder.Default
     @Column(nullable = false, precision = 12, scale = 2)
     private java.math.BigDecimal quantity = java.math.BigDecimal.ZERO;
-
+    /** lô còn hạn ≤ số ngày này thì cảnh báo sắp hết hạn (riêng từng nguyên liệu) */
+    @Builder.Default
+    @Column(name = "expiry_warning_days", nullable = false)
+    private int expiryWarningDays = 7;
+    /** lô đang tiêu hao: đơn bắt đầu pha trừ lô này trước */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "consuming_batch_id")
+    private MaterialBatch consumingBatch;
     /** Giá vốn cho một đơn vị nguyên liệu (đồng/g, ml, quả, ...); null khi chưa khai báo. */
     @Column(name = "unit_cost", precision = 12, scale = 2)
     private java.math.BigDecimal unitCost;

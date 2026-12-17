@@ -35,7 +35,7 @@ public class MaterialService {
     private final MaterialPackageRepository packageRepository;
     private final MaterialBatchRepository batchRepository;
     private final RecipeRepository recipeRepository;
-    private final StockService stockService;
+    private final UnitService unitService;
     private final CoffeeCostSnapshotService costSnapshotService;
 
     @Transactional(readOnly = true)
@@ -59,8 +59,8 @@ public class MaterialService {
         if (materialRepository.existsByNameIgnoreCase(name)) {
             throw new BadRequestException("Nguyên liệu đã tồn tại: " + name);
         }
-        Material material = Material.builder().name(name).unit(request.unit().trim())
-                .quantity(request.quantity() == null ? BigDecimal.ZERO : request.quantity())
+        Material material = Material.builder().name(name).unit(unitService.requireName(request.unit()))
+                .expiryWarningDays(request.expiryWarningDays() == null ? 7 : request.expiryWarningDays())
                 .unitCost(request.unitCost()).build();
         Material saved = materialRepository.saveAndFlush(material);
         costSnapshotService.captureAllActiveRecipes();
@@ -80,13 +80,12 @@ public class MaterialService {
             throw new BadRequestException("Nguyên liệu đã có quy cách / lô theo \"%s\", không đổi đơn vị tính được".formatted(material.getUnit()));
         }
         material.setName(name);
-        material.setUnit(request.unit().trim());
-        if (request.quantity() != null) material.setQuantity(request.quantity());
+        material.setUnit(unit);
+        if (request.expiryWarningDays() != null) material.setExpiryWarningDays(request.expiryWarningDays());
         if (request.unitCost() != null) material.setUnitCost(request.unitCost());
         materialRepository.flush();
-        stockService.refreshAvailability();
         costSnapshotService.captureAllActiveRecipes();
-        return withUsage(material);
+        return one(material);
     }
 
     /** Còn trong công thức (bất kỳ phiên bản nào) hoặc còn hàng trong lô thì không xóa được. */

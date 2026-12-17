@@ -109,8 +109,9 @@ public class StockService {
     public void deduct(Order order) {
         if (order.isStockDeducted()) return;
         Map<Material, BigDecimal> need = need(order.getItems());
+        lock(need.keySet());
         requireAvailable(need);
-        need.forEach((m, q) -> m.setQuantity(m.getQuantity().subtract(q)));
+        need.forEach((m, q) -> take(m, q, order.getId(), MaterialBatchMovement.CONSUME, null));
         order.setStockDeducted(true);
         refreshAvailability();
     }

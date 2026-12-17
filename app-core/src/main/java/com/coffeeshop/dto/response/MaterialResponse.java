@@ -13,7 +13,9 @@ import java.util.List;
  * {@code expiringBatches} / {@code expiredBatches}: số lô còn hàng sắp hết hạn / đã quá hạn.
  */
 public record MaterialResponse(Long id, String name, String unit, BigDecimal quantity, Integer cupsLeft, List<Usage> usedIn,
-                               BigDecimal unitCost) {
+                               int expiryWarningDays, Long consumingBatchId,
+                               List<Package> packages, List<MaterialBatchResponse> batches,
+                               long expiringBatches, long expiredBatches, BigDecimal unitCost) {
 
     /** kind is always "COFFEE" */
     public record Usage(String kind, Long id, String name, BigDecimal quantity) {
@@ -38,6 +40,10 @@ public record MaterialResponse(Long id, String name, String unit, BigDecimal qua
                 cups = cups == null ? n : Math.min(cups, n);
             }
         }
-        return new MaterialResponse(m.getId(), m.getName(), m.getUnit(), m.getQuantity(), cups, usedIn, m.getUnitCost());
+        return new MaterialResponse(m.getId(), m.getName(), m.getUnit(), m.getQuantity(), cups, usedIn,
+                m.getExpiryWarningDays(), m.getConsumingBatch() == null ? null : m.getConsumingBatch().getId(),
+                packages.stream().map(Package::from).toList(), batches,
+                batches.stream().filter(b -> "EXPIRING".equals(b.expiryStatus())).count(),
+                batches.stream().filter(b -> "EXPIRED".equals(b.expiryStatus())).count(), m.getUnitCost());
     }
 }
