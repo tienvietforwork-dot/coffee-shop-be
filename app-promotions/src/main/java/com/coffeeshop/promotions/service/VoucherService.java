@@ -300,6 +300,7 @@ public class VoucherService {
                 .discountType(voucher.getDiscountType())
                 .discountValue(voucher.getDiscountValue())
                 .minOrderValue(voucher.getMinOrderValue())
+                .voucherScope(voucher.getVoucherScope())
                 .quantity(0)
                 .maxQuantity(voucher.getMaxQuantity())
                 .validDays(voucher.getValidDays())

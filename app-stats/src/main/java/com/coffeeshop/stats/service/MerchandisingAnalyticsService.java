@@ -136,7 +136,7 @@ public class MerchandisingAnalyticsService {
         result.put("from",from.toString()); result.put("to",to.toString());
         result.put("orders",orders.get(0)); result.put("products",products); result.put("bundles",bundles);
         result.put("crossSell",cross); result.put("upsell",upsell); result.put("recommendations",recommendations);
-        result.put("placementSections",placementSummary.values());
+        result.put("placementSections",new ArrayList<>(placementSummary.values()));
         result.put("tracking",Map.of(
                 "productImpressionsAvailable",true,"productClicksAvailable",true,
                 "orderAttributionAvailable",true,"averageOrderValueComparisonAvailable",false));

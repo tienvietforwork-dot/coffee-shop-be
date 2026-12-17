@@ -325,6 +325,11 @@ public class Customer360Service {
         }
 
         List<MergeLoginAccount> activeAccounts = activeLoginAccounts(firstCustomerId, secondCustomerId);
+        // Spec UC-83: two profiles that each own a login account are two people who signed up separately;
+        // merging would silently lock one of them out, so the merge is refused.
+        if (activeAccounts.stream().map(MergeLoginAccount::customerId).distinct().count() > 1) {
+            throw new CrmConflictException("Không thể gộp: cả hai hồ sơ đều có tài khoản đăng nhập. Chỉ gộp khi tối đa một hồ sơ có tài khoản.");
+        }
         Long primaryCustomerId = activeAccounts.isEmpty()
                 ? newerProfile(first, second).getId()
                 : activeAccounts.get(0).customerId();

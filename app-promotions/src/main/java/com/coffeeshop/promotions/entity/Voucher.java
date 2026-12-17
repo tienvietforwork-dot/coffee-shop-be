@@ -61,6 +61,11 @@ public class Voucher extends BaseEntity{
     @Column(name = "status", nullable = false)
     private VoucherTypeStatus status = VoucherTypeStatus.ACTIVE;
 
+    /** Column is NOT NULL in the shared DB (values ALL, COFFEE, FREE_SHIP, PAYMENT); vouchers created here apply to the whole order. */
+    @Builder.Default
+    @Column(name = "voucher_scope", nullable = false, length = 20)
+    private String voucherScope = "ALL";
+
     public void addVoucherDetail(VoucherDetail item){
         voucherDetails.add(item);
         item.setVoucher(this);
