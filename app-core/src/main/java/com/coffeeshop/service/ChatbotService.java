@@ -84,15 +84,26 @@ public class ChatbotService {
         messageRepository.save(ChatMessage.builder().sessionCode(session).customerId(customerId).role("USER").content(text).build());
 
         Map<Long, MenuResponse.MenuCoffee> menu = menuById();
+        // câu hỏi khớp chắc một câu hỏi thường gặp: trả lời luôn câu đã soạn (giống nhau mỗi lần, không tốn token);
+        // câu có mã đơn để AI / luật tra đơn xử lý
         Answer a = null;
-        if (ai.enabled()) {
+        boolean faqFirst = false;
+        if (!ORDER_CODE.matcher(text).find()) {
+            FaqMatch fm = matchFaq(text);
+            if (fm != null && fm.score() >= FAQ_FIRST_SCORE) {
+                a = faqAnswer(fm.faq());
+                faqFirst = true;
+            }
+        }
+        boolean usedAi = false;
+        if (a == null && ai.enabled()) {
             try {
                 a = answerWithAi(history, text, menu);
+                usedAi = a != null;
             } catch (Exception e) {
                 log.warn("Chatbot AI lỗi, chuyển sang chế độ FAQ: {}", e.getMessage());
             }
         }
-        boolean usedAi = a != null;
         if (a == null) a = answerWithRules(text, menu);
 
         ChatMessage bot = messageRepository.save(ChatMessage.builder().sessionCode(session).customerId(customerId).role("BOT")
@@ -100,7 +111,7 @@ public class ChatbotService {
                 .coffeeIds(a.coffeeIds.isEmpty() ? null : a.coffeeIds.stream().map(String::valueOf).collect(Collectors.joining(",")))
                 .inputTokens(a.inputTokens).outputTokens(a.outputTokens).build());
         if (a.faqId != null) faqRepository.hit(a.faqId);
-        return new ChatReply(session, usedAi ? "AI" : "FAQ", item(bot, menu));
+        return new ChatReply(session, usedAi || (faqFirst && ai.enabled()) ? "AI" : "FAQ", item(bot, menu));
     }
 
     @Transactional(readOnly = true)
@@ -229,40 +240,12 @@ public class ChatbotService {
             return a;
         }
 
-        // 2. câu hỏi thường gặp: điểm = từ khóa khớp (×3) + từ (có nghĩa) trong câu hỏi mẫu khớp.
-        //    Từ khóa so cả có dấu lẫn bỏ dấu, nhưng từ khóa ngắn (≤ 3 ký tự sau khi bỏ dấu, vd "thẻ") chỉ khớp khi
-        //    đúng dấu — tránh "thế nào" khớp nhầm "thẻ".
-        ChatbotFaq best = null;
-        int bestScore = 0;
+        // 2. câu hỏi thường gặp
+        FaqMatch fm = matchFaq(text);
+        if (fm != null && fm.score() >= 3) return faqAnswer(fm.faq());
+
         Set<String> words = words(q);
         words.removeIf(w -> w.length() < 3 || STOP.contains(w));
-        String accented = " " + lowerKeepAccents(text) + " ";
-        for (ChatbotFaq f : faqRepository.findByActiveTrueOrderBySortOrderAscIdAsc()) {
-            int score = 0;
-            if (f.getKeywords() != null) {
-                for (String k : f.getKeywords().split(",")) {
-                    String kk = fold(k.trim());
-                    if (kk.length() < 2) continue;
-                    boolean exact = accented.contains(" " + lowerKeepAccents(k) + " ");
-                    boolean loose = kk.length() >= 4 && (" " + q + " ").contains(" " + kk + " ");
-                    if (exact || loose) score += 3;
-                }
-            }
-            Set<String> fw = words(fold(f.getQuestion()));
-            fw.retainAll(words);
-            score += fw.size();
-            if (score > bestScore) {
-                bestScore = score;
-                best = f;
-            }
-        }
-        if (best != null && bestScore >= 3) {
-            a.text = best.getAnswer();
-            a.source = "FAQ";
-            a.faqId = best.getId();
-            return a;
-        }
-
         // 3. món: khớp tên / mô tả; hỏi gợi ý chung thì đưa món đang bán
         List<MenuResponse.MenuCoffee> available = menu.values().stream().filter(MenuResponse.MenuCoffee::available).toList();
         List<MenuResponse.MenuCoffee> hits = available.stream().filter(c -> {
@@ -290,6 +273,54 @@ public class ChatbotService {
         a.text = "Xin lỗi, mình chưa hiểu câu hỏi. Bạn có thể hỏi về món (vd: \"món nào ít đắng\"), gửi mã đơn để tra cứu, "
                 + "hoặc hỏi giờ mở cửa, giao hàng, thanh toán. Cần gấp thì bạn hỏi nhân viên tại quầy giúp mình nhé.";
         a.source = "FALLBACK";
+        return a;
+    }
+
+    /** điểm tối thiểu để trả lời bằng câu hỏi thường gặp ngay cả khi có AI: một từ khóa (3) + ít nhất một từ của câu hỏi mẫu */
+    static final int FAQ_FIRST_SCORE = 4;
+
+    record FaqMatch(ChatbotFaq faq, int score) {
+    }
+
+    /**
+     * Câu hỏi thường gặp khớp nhất: điểm = từ khóa khớp (×3) + từ (có nghĩa) trong câu hỏi mẫu khớp.
+     * Từ khóa so cả có dấu lẫn bỏ dấu, nhưng từ khóa ngắn (≤ 3 ký tự sau khi bỏ dấu, vd "thẻ") chỉ khớp khi
+     * đúng dấu — tránh "thế nào" khớp nhầm "thẻ".
+     */
+    FaqMatch matchFaq(String text) {
+        String q = fold(text);
+        Set<String> words = words(q);
+        words.removeIf(w -> w.length() < 3 || STOP.contains(w));
+        String accented = " " + lowerKeepAccents(text) + " ";
+        ChatbotFaq best = null;
+        int bestScore = 0;
+        for (ChatbotFaq f : faqRepository.findByActiveTrueOrderBySortOrderAscIdAsc()) {
+            int score = 0;
+            if (f.getKeywords() != null) {
+                for (String k : f.getKeywords().split(",")) {
+                    String kk = fold(k.trim());
+                    if (kk.length() < 2) continue;
+                    boolean exact = accented.contains(" " + lowerKeepAccents(k) + " ");
+                    boolean loose = kk.length() >= 4 && (" " + q + " ").contains(" " + kk + " ");
+                    if (exact || loose) score += 3;
+                }
+            }
+            Set<String> fw = words(fold(f.getQuestion()));
+            fw.retainAll(words);
+            score += fw.size();
+            if (score > bestScore) {
+                bestScore = score;
+                best = f;
+            }
+        }
+        return best == null ? null : new FaqMatch(best, bestScore);
+    }
+
+    private static Answer faqAnswer(ChatbotFaq f) {
+        Answer a = new Answer();
+        a.text = f.getAnswer();
+        a.source = "FAQ";
+        a.faqId = f.getId();
         return a;
     }
 

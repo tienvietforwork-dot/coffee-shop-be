@@ -6,6 +6,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * Stores cost history only when every ingredient in the active recipe has a known unit cost.
+ * computed_at is written in UTC, like orders.ordered_at (hibernate.jdbc.time_zone=UTC), because the combo
+ * profit report picks the snapshot with computed_at <= ordered_at; a local-time now() skewed it by the zone offset.
  * Bảng coffee_cost_snapshots do app-stats tạo (sql/20261212_merchandising_uc_completion.sql): chưa có bảng thì bỏ qua.
  */
 @Service
@@ -47,7 +49,7 @@ public class CoffeeCostSnapshotService {
                     HAVING COUNT(*) > 0 AND COUNT(*) = COUNT(m.unit_cost)
                 )
                 INSERT INTO coffee_cost_snapshots(coffee_id,recipe_id,unit_cost,price,computed_at)
-                SELECT cc.coffee_id,cc.recipe_id,cc.unit_cost,cc.price,now()
+                SELECT cc.coffee_id,cc.recipe_id,cc.unit_cost,cc.price,(now() AT TIME ZONE 'UTC')
                   FROM current_costs cc
                  WHERE NOT EXISTS (
                        SELECT 1 FROM coffee_cost_snapshots cs
