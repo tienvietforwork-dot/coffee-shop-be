@@ -20,7 +20,7 @@ public class BundleCartService {
     private final CoffeeService coffeeService;
     public record Component(long itemId, long coffeeId, String name, int quantity, boolean optional,
                             String choiceGroup, BigDecimal price, boolean available, String categoryType) {}
-    public record Bundle(long id, String name, String imageUrl, BigDecimal basePrice, List<Component> components) {}
+    public record Bundle(long id, String name, String imageUrl, BigDecimal basePrice, Integer salesLimit, List<Component> components) {}
     public record CartComponent(long coffeeId, String name, int quantity, boolean optional,
                                 String choiceGroup, BigDecimal unitPrice) {}
     public record CartBundle(long id, long bundleId, String name, String imageUrl, int quantity, List<Long> selected,
@@ -28,11 +28,38 @@ public class BundleCartService {
     public record Purchase(Bundle bundle, int quantity, List<Long> selected, BigDecimal optionalUnitPrice, BigDecimal unitPrice,
                            List<PricingService.InputLine> lines) {}
     private Bundle active(long id) {
-        List<Bundle> bs = jdbc.query("SELECT id,name,image_id,image_url,bundle_price FROM product_bundles WHERE id=? AND del_flag=false AND status='ACTIVE' AND (starts_at IS NULL OR starts_at<=CURRENT_TIMESTAMP) AND (ends_at IS NULL OR ends_at>CURRENT_TIMESTAMP)",
+        List<Bundle> bs = jdbc.query("""
+                SELECT b.id,b.name,b.image_id,b.image_url,b.bundle_price,b.sales_limit
+                  FROM product_bundles b
+                 WHERE b.id=? AND b.del_flag=false AND b.status='ACTIVE'
+                   AND (b.starts_at IS NULL OR b.starts_at<=timezone('Asia/Ho_Chi_Minh',now()))
+                   AND (b.ends_at IS NULL OR b.ends_at>timezone('Asia/Ho_Chi_Minh',now()))
+                   AND (
+                       NOT EXISTS (SELECT 1 FROM merchandising_schedules ms
+                                    WHERE ms.product_bundle_id=b.id)
+                       OR EXISTS (
+                           SELECT 1 FROM merchandising_schedules ms
+                            WHERE ms.product_bundle_id=b.id AND ms.status='PUBLISHED'
+                              AND ms.starts_at<=timezone('Asia/Ho_Chi_Minh',now())
+                              AND ms.ends_at>timezone('Asia/Ho_Chi_Minh',now())
+                              AND ((ms.weekdays IS NOT NULL AND ms.weekdays<>'' AND
+                                    (','||ms.weekdays||',') LIKE '%,'||extract(isodow FROM timezone('Asia/Ho_Chi_Minh',now()))::int||',%')
+                                   OR ((ms.weekdays IS NULL OR ms.weekdays='') AND
+                                       (ms.slot<>'WEEKEND' OR extract(isodow FROM timezone('Asia/Ho_Chi_Minh',now())) IN (6,7))))
+                              AND (ms.months IS NULL OR ms.months='' OR
+                                   (','||ms.months||',') LIKE '%,'||extract(month FROM timezone('Asia/Ho_Chi_Minh',now()))::int||',%')
+                              AND (ms.slot='WEEKEND'
+                                   OR (ms.slot='MORNING' AND (timezone('Asia/Ho_Chi_Minh',now()))::time>=TIME '05:00'
+                                       AND (timezone('Asia/Ho_Chi_Minh',now()))::time<TIME '12:00')
+                                   OR (ms.slot='AFTERNOON' AND (timezone('Asia/Ho_Chi_Minh',now()))::time>=TIME '12:00'
+                                       AND (timezone('Asia/Ho_Chi_Minh',now()))::time<TIME '18:00'))
+                       )
+                   )
+                """,
                 (rs,n)-> {
                     Long imageId = rs.getObject(3, Long.class);
                     String imageUrl = imageId != null ? "/api/public/images/" + imageId : rs.getString(4);
-                    return new Bundle(rs.getLong(1),rs.getString(2),imageUrl,rs.getBigDecimal(5),List.of());
+                    return new Bundle(rs.getLong(1),rs.getString(2),imageUrl,rs.getBigDecimal(5),rs.getObject(6,Integer.class),List.of());
                 },id);
         if(bs.isEmpty()) throw new BadRequestException("Combo đã ngừng bán hoặc hết hạn");
         Bundle b=bs.get(0);
@@ -48,7 +75,11 @@ public class BundleCartService {
                 .reduce(BigDecimal.ZERO,BigDecimal::add);
         if(b.basePrice()==null || b.basePrice().signum()<=0 || b.basePrice().compareTo(standalone)>0)
             throw new BadRequestException("Giá combo không còn phù hợp với tổng giá lẻ các thành phần; vui lòng cập nhật combo");
-        return new Bundle(b.id(),b.name(),b.imageUrl(),b.basePrice(),parts);
+        if (b.salesLimit() != null) {
+            Integer sold = jdbc.queryForObject("SELECT COALESCE(SUM(s.quantity),0)::int FROM order_bundle_sales s JOIN orders o ON o.id=s.order_id WHERE s.bundle_id=? AND o.del_flag=false AND o.status NOT IN ('CANCELLED','REJECTED')", Integer.class, id);
+            if (sold != null && sold >= b.salesLimit()) throw new BadRequestException("Combo đã đạt giới hạn số lượng bán");
+        }
+        return new Bundle(b.id(),b.name(),b.imageUrl(),b.basePrice(),b.salesLimit(),parts);
     }
     private static String encode(List<Long> ids) { return String.join(",", ids.stream().map(String::valueOf).toList()); }
     private static List<Long> decode(String s) { return s==null || s.isBlank()?List.of():Arrays.stream(s.split(",")).map(Long::valueOf).toList(); }
@@ -120,6 +151,26 @@ public class BundleCartService {
     }
     public void saveSales(long orderId,List<Purchase> purchases) {
         for(Purchase p:purchases) {
+            // Serialize checkout attempts per bundle so two customers cannot exceed the configured cap.
+            List<Integer[]> configuredLimits = jdbc.query("SELECT sales_limit,per_customer_limit FROM product_bundles WHERE id=? AND del_flag=false FOR UPDATE",
+                    (rs,n)->new Integer[]{(Integer)rs.getObject(1),(Integer)rs.getObject(2)}, p.bundle().id());
+            if (configuredLimits.isEmpty()) throw new BadRequestException("Combo không còn tồn tại");
+            Integer salesLimit = configuredLimits.get(0)[0];
+            Integer perCustomerLimit = configuredLimits.get(0)[1];
+            if (salesLimit != null) {
+                Integer sold = jdbc.queryForObject("SELECT COALESCE(SUM(s.quantity),0)::int FROM order_bundle_sales s JOIN orders o ON o.id=s.order_id WHERE s.bundle_id=? AND o.del_flag=false AND o.status NOT IN ('CANCELLED','REJECTED')", Integer.class, p.bundle().id());
+                if (sold != null && sold + p.quantity() > salesLimit) {
+                    throw new BadRequestException("Số combo còn lại không đủ (còn " + Math.max(0, salesLimit - sold) + ")");
+                }
+            }
+            if (perCustomerLimit != null) {
+                Long customerId = jdbc.queryForObject("SELECT customer_id FROM orders WHERE id=? AND del_flag=false", Long.class, orderId);
+                if (customerId == null) throw new BadRequestException("Combo này giới hạn theo khách hàng; hãy đăng nhập hoặc nhập số điện thoại để xác định khách");
+                Integer customerSold = jdbc.queryForObject("SELECT COALESCE(SUM(s.quantity),0)::int FROM order_bundle_sales s JOIN orders o ON o.id=s.order_id WHERE s.bundle_id=? AND o.customer_id=? AND o.del_flag=false AND o.status NOT IN ('CANCELLED','REJECTED')", Integer.class, p.bundle().id(), customerId);
+                if (customerSold != null && customerSold + p.quantity() > perCustomerLimit) {
+                    throw new BadRequestException("Bạn đã đạt giới hạn " + perCustomerLimit + " combo cho khách hàng này");
+                }
+            }
             String snapshot=p.lines().stream().map(l->l.coffee().getId()+"x"+l.quantity()).reduce((a,b)->a+","+b).orElse("");
             org.springframework.jdbc.support.GeneratedKeyHolder holder=new org.springframework.jdbc.support.GeneratedKeyHolder();
             jdbc.update(connection -> {

@@ -110,6 +110,19 @@ public class StockService {
         if (order.isStockDeducted()) return;
         Map<Material, BigDecimal> need = need(order.getItems());
         lock(need.keySet());
+        requireAvailable(need);
+        need.forEach((m, q) -> take(m, q, order.getId(), MaterialBatchMovement.CONSUME, null));
+        order.setStockDeducted(true);
+        refreshAvailability();
+    }
+
+    /** Check the full requested order, including every expanded combo component, before guest checkout saves it. */
+    @Transactional(readOnly = true)
+    public void validateAvailable(List<PricingService.InputLine> lines) {
+        requireAvailable(needLines(lines));
+    }
+
+    private void requireAvailable(Map<Material, BigDecimal> need) {
         List<String> missing = new ArrayList<>();
         need.forEach((m, q) -> {
             if (m.getQuantity().compareTo(q) < 0) {
@@ -117,9 +130,6 @@ public class StockService {
             }
         });
         if (!missing.isEmpty()) throw new BadRequestException("Không đủ nguyên liệu: " + String.join("; ", missing));
-        need.forEach((m, q) -> take(m, q, order.getId(), MaterialBatchMovement.CONSUME, null));
-        order.setStockDeducted(true);
-        refreshAvailability();
     }
 
     /** Khách bùng: nguyên liệu đã trừ cho đơn không trả về lô mà ghi thành hao hụt (CONSUME → WASTE, tồn không đổi). */
@@ -280,16 +290,24 @@ public class StockService {
 
     /** Tổng nguyên liệu cần cho các dòng đơn, theo công thức đang dùng. */
     private Map<Material, BigDecimal> need(List<OrderItem> items) {
+        List<PricingService.InputLine> lines = items.stream()
+                .map(item -> new PricingService.InputLine(item.getCoffee(), item.getQuantity(), item.getNote()))
+                .toList();
+        return needLines(lines);
+    }
+
+    private Map<Material, BigDecimal> needLines(List<PricingService.InputLine> lines) {
+        if (lines == null || lines.isEmpty()) return Map.of();
         Map<Long, Recipe> recipes = recipeRepository.findAllActiveWithMaterials().stream()
                 .collect(Collectors.toMap(r -> r.getCoffee().getId(), Function.identity(), (a, b) -> a));
         Map<Long, Material> byId = new HashMap<>();
         Map<Long, BigDecimal> total = new LinkedHashMap<>();
-        for (OrderItem item : items) {
-            Recipe recipe = recipes.get(item.getCoffee().getId());
+        for (PricingService.InputLine line : lines) {
+            Recipe recipe = recipes.get(line.coffee().getId());
             if (recipe == null) continue;
             for (var rm : recipe.getMaterials()) {
                 byId.put(rm.getMaterial().getId(), rm.getMaterial());
-                total.merge(rm.getMaterial().getId(), rm.getQuantity().multiply(BigDecimal.valueOf(item.getQuantity())), BigDecimal::add);
+                total.merge(rm.getMaterial().getId(), rm.getQuantity().multiply(BigDecimal.valueOf(line.quantity())), BigDecimal::add);
             }
         }
         Map<Material, BigDecimal> out = new LinkedHashMap<>();

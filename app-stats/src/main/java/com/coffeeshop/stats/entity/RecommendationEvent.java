@@ -28,6 +28,12 @@ public class RecommendationEvent {
     @Column(name="event_type",nullable=false,length=16)
     private String eventType;
 
+    @Column(nullable=false,length=1)
+    private String variant="A";
+
+    @Column(name="visitor_id", length=100)
+    private String visitorId;
+
     @Column(name="created_at",nullable=false)
     private LocalDateTime createdAt=LocalDateTime.now();
 
