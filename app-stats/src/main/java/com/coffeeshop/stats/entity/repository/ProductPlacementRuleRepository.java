@@ -21,4 +21,13 @@ public interface ProductPlacementRuleRepository extends JpaRepository<ProductPla
 
     boolean existsByCoffee_IdAndSectionAndTargetCategoryIsNullAndIdNot(Long coffeeId, ProductPlacementSection section,
                                                                        Long id);
+
+    boolean existsByCoffee_IdAndSectionAndTargetCategory_IdAndAudienceSegment(Long coffeeId, ProductPlacementSection section,
+                                                                               Long targetCategoryId, String audienceSegment);
+    boolean existsByCoffee_IdAndSectionAndTargetCategory_IdAndAudienceSegmentAndIdNot(Long coffeeId, ProductPlacementSection section,
+                                                                                       Long targetCategoryId, String audienceSegment, Long id);
+    boolean existsByCoffee_IdAndSectionAndTargetCategoryIsNullAndAudienceSegment(Long coffeeId, ProductPlacementSection section,
+                                                                                   String audienceSegment);
+    boolean existsByCoffee_IdAndSectionAndTargetCategoryIsNullAndAudienceSegmentAndIdNot(Long coffeeId, ProductPlacementSection section,
+                                                                                           String audienceSegment, Long id);
 }

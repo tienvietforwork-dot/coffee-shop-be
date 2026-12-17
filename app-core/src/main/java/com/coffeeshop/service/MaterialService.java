@@ -36,6 +36,7 @@ public class MaterialService {
     private final MaterialBatchRepository batchRepository;
     private final RecipeRepository recipeRepository;
     private final UnitService unitService;
+    private final CoffeeCostSnapshotService costSnapshotService;
 
     @Transactional(readOnly = true)
     public List<MaterialResponse> findAll() {
@@ -59,8 +60,11 @@ public class MaterialService {
             throw new BadRequestException("Nguyên liệu đã tồn tại: " + name);
         }
         Material material = Material.builder().name(name).unit(unitService.requireName(request.unit()))
-                .expiryWarningDays(request.expiryWarningDays() == null ? 7 : request.expiryWarningDays()).build();
-        return MaterialResponse.from(materialRepository.save(material));
+                .expiryWarningDays(request.expiryWarningDays() == null ? 7 : request.expiryWarningDays())
+                .unitCost(request.unitCost()).build();
+        Material saved = materialRepository.saveAndFlush(material);
+        costSnapshotService.captureAllActiveRecipes();
+        return MaterialResponse.from(saved);
     }
 
     @Transactional
@@ -78,6 +82,9 @@ public class MaterialService {
         material.setName(name);
         material.setUnit(unit);
         if (request.expiryWarningDays() != null) material.setExpiryWarningDays(request.expiryWarningDays());
+        if (request.unitCost() != null) material.setUnitCost(request.unitCost());
+        materialRepository.flush();
+        costSnapshotService.captureAllActiveRecipes();
         return one(material);
     }
 

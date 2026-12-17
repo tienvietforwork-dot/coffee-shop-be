@@ -49,8 +49,16 @@ public class RecommendationController {
     }
 
     @GetMapping("/api/public/merchandising/recommendation")
-    public List<Map<String,Object>> recommend(@RequestParam Long anchorCoffeeId,@RequestParam(defaultValue="4") int limit){
-        return service.recommend(anchorCoffeeId,limit,false);
+    public List<Map<String,Object>> recommend(@RequestParam Long anchorCoffeeId,@RequestParam(defaultValue="4") int limit,
+                                              @RequestParam(defaultValue="anonymous") String visitorId,
+                                              @RequestParam(required=false) List<Long> excludeCoffeeIds){
+        return service.recommend(anchorCoffeeId,limit,false,visitorId,excludeCoffeeIds == null ? List.of() : excludeCoffeeIds);
+    }
+
+    @GetMapping("/api/public/merchandising/substitutes")
+    public List<Map<String,Object>> substitutes(@RequestParam Long coffeeId,@RequestParam(defaultValue="4") int limit,
+                                                @RequestParam(required=false) List<Long> excludeCoffeeIds){
+        return service.substitutes(coffeeId,limit,excludeCoffeeIds == null ? List.of() : excludeCoffeeIds);
     }
 
     @PostMapping("/api/public/merchandising/recommendation/events")

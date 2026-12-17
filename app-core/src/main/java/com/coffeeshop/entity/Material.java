@@ -39,4 +39,7 @@ public class Material extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "consuming_batch_id")
     private MaterialBatch consumingBatch;
+    /** Giá vốn cho một đơn vị nguyên liệu (đồng/g, ml, quả, ...); null khi chưa khai báo. */
+    @Column(name = "unit_cost", precision = 12, scale = 2)
+    private java.math.BigDecimal unitCost;
 }

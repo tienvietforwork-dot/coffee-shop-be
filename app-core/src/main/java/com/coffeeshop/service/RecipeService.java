@@ -29,6 +29,7 @@ public class RecipeService {
     private final StockService stockService;
     private final MaterialRepository materialRepository;
     private final CoffeeService coffeeService;
+    private final CoffeeCostSnapshotService costSnapshotService;
 
     @Transactional(readOnly = true)
     public List<RecipeResponse> findByCoffee(Long coffeeId) {
@@ -55,7 +56,8 @@ public class RecipeService {
                 .active(activate)
                 .build();
         apply(recipe, request);
-        RecipeResponse saved = RecipeResponse.from(recipeRepository.save(recipe));
+        RecipeResponse saved = RecipeResponse.from(recipeRepository.saveAndFlush(recipe));
+        costSnapshotService.captureCoffee(coffeeId);
         stockService.refreshAvailability();
         return saved;
     }
@@ -72,6 +74,8 @@ public class RecipeService {
         if (Boolean.TRUE.equals(request.activate()) && !recipe.isActive()) {
             return activate(recipeId);
         }
+        recipeRepository.flush();
+        costSnapshotService.captureCoffee(recipe.getCoffee().getId());
         stockService.refreshAvailability();
         return RecipeResponse.from(recipe);
     }
@@ -82,6 +86,7 @@ public class RecipeService {
         deactivateCurrent(recipe.getCoffee().getId());
         recipe.setActive(true);
         recipeRepository.flush();
+        costSnapshotService.captureCoffee(recipe.getCoffee().getId());
         stockService.refreshAvailability();
         return RecipeResponse.from(recipe);
     }

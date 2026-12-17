@@ -17,6 +17,7 @@ import lombok.Setter;
 import org.hibernate.annotations.SQLRestriction;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 @Getter
 @Setter
@@ -56,6 +57,12 @@ public class Coffee extends AuditableEntity {
 
     @Column(name = "auto_sold_out", nullable = false)
     private boolean autoSoldOut = false;
+
+    @Column(name = "visibility_reason", length = 255)
+    private String visibilityReason;
+
+    @Column(name = "visible_at")
+    private LocalDateTime visibleAt;
 
     public String imageSrc() {
         return imageId != null ? IMAGE_URL_PREFIX + imageId : imageUrl;

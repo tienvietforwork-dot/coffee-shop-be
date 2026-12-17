@@ -38,6 +38,10 @@ server:
   port: ${PORT:${SERVER_PORT:8082}}
 
 app:
+  recommendation:
+    effectiveness:
+      min-impressions: 30
+      min-conversion-rate: 0.01
   jwt:
     secret: ${JWT_SECRET:change-this-super-secret-key-in-production-please-0123456789}
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
