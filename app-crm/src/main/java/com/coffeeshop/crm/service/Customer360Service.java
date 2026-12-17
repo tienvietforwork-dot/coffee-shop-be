@@ -377,6 +377,7 @@ public class Customer360Service {
         copyMissingProfileFields(primary, duplicate);
         Map<String, Object> after = profileValues(primary);
         duplicate.setDelFlag(true);
+        duplicate.setDeletedAt(LocalDateTime.now());
         duplicate.setDelUser(null);
         customerRepository.save(primary);
         customerRepository.save(duplicate);
