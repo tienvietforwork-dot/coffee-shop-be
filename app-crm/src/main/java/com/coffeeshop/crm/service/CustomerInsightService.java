@@ -4,6 +4,7 @@ import com.coffeeshop.crm.exception.CrmNotFoundException;
 import com.coffeeshop.crm.repository.CustomerInsightRepository;
 import com.coffeeshop.crm.repository.CustomerAnalyticsRepository;
 import com.coffeeshop.crm.repository.CustomerRepository;
+import com.coffeeshop.crm.repository.CustomerAdvancedInsightRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +20,7 @@ public class CustomerInsightService {
     private final CustomerInsightRepository insightRepository;
     private final CustomerAnalyticsRepository analyticsRepository;
     private final CustomerRepository customerRepository;
+    private final CustomerAdvancedInsightRepository advancedInsightRepository;
 
     @Transactional(readOnly = true)
     public List<CustomerInsightRepository.CustomerMetricRow> topCustomers(LocalDate from, LocalDate to, int limit, String sortBy) {
@@ -104,6 +106,44 @@ public class CustomerInsightService {
     }
 
     @Transactional(readOnly = true)
+    public List<CustomerAdvancedInsightRepository.RfmRow> rfm(LocalDate from, LocalDate to) {
+        validatePeriod(from, to);
+        return advancedInsightRepository.rfm(start(from), end(to));
+    }
+
+    @Transactional(readOnly = true)
+    public PurchasePeaks purchasePeaks(LocalDate from, LocalDate to) {
+        validatePeriod(from, to);
+        return new PurchasePeaks(advancedInsightRepository.peakDays(start(from), end(to)),
+                advancedInsightRepository.peakHours(start(from), end(to)));
+    }
+
+    @Transactional(readOnly = true)
+    public List<CustomerAdvancedInsightRepository.CohortRow> repurchaseCohorts(LocalDate fromMonth, LocalDate toMonth, int months) {
+        if (fromMonth == null || toMonth == null) throw new IllegalArgumentException("fromMonth và toMonth là bắt buộc");
+        LocalDate first = fromMonth.withDayOfMonth(1);
+        LocalDate last = toMonth.withDayOfMonth(1);
+        if (first.isAfter(last)) throw new IllegalArgumentException("fromMonth phải nhỏ hơn hoặc bằng toMonth");
+        if (months < 1 || months > 24) throw new IllegalArgumentException("months phải từ 1 đến 24");
+        if (java.time.temporal.ChronoUnit.MONTHS.between(first, last) > 35) {
+            throw new IllegalArgumentException("Khoảng cohort tối đa là 36 tháng");
+        }
+        return advancedInsightRepository.repurchaseCohorts(first, last, months);
+    }
+
+    @Transactional(readOnly = true)
+    public List<CustomerAdvancedInsightRepository.StaffCareRow> staffCare(LocalDate from, LocalDate to) {
+        validatePeriod(from, to);
+        return advancedInsightRepository.staffCare(start(from), end(to));
+    }
+
+    @Transactional(readOnly = true)
+    public List<CustomerAdvancedInsightRepository.ClvRow> clv(int limit) {
+        validateLimit(limit);
+        return advancedInsightRepository.clv(limit);
+    }
+
+    @Transactional(readOnly = true)
     public PeriodComparison compareCustomerPeriods(Long customerId, LocalDate firstFrom, LocalDate firstTo,
                                                     LocalDate secondFrom, LocalDate secondTo) {
         validatePeriod(firstFrom, firstTo);
@@ -128,4 +168,6 @@ public class CustomerInsightService {
     public record PeriodMetrics(java.math.BigDecimal totalSpend, long totalOrders,
                                 java.math.BigDecimal averageOrderValue, LocalDateTime lastOrderAt) { }
     public record PeriodComparison(Long customerId, PeriodMetrics firstPeriod, PeriodMetrics secondPeriod) { }
+    public record PurchasePeaks(List<CustomerAdvancedInsightRepository.PeakDayRow> days,
+                                List<CustomerAdvancedInsightRepository.PeakHourRow> hours) { }
 }

@@ -38,4 +38,8 @@ public class CriteriaRuleDTO {
     @Positive
     @JsonAlias("favorite_coffee_id")
     private Long favoriteCoffeeId;
+
+    @Positive
+    @JsonAlias("purchased_coffee_id")
+    private Long purchasedCoffeeId;
 }

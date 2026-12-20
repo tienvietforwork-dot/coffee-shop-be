@@ -87,7 +87,12 @@ public class CoffeeService {
 
     @Transactional
     public void delete(Long id) {
-        get(id).softDelete();
+        Coffee coffee = get(id);
+        if (coffeeRepository.isReferenced(id)) {
+            throw new BadRequestException("Không thể xóa \"" + coffee.getName()
+                    + "\": món đã có trong đơn hàng, giỏ hàng, gói giao định kỳ hoặc đợt giảm giá. Hãy chuyển sang \"Ngừng bán\".");
+        }
+        coffee.softDelete();
     }
 
     /** Public menu: AVAILABLE and SOLD_OUT coffees are shown, HIDDEN / DISCONTINUED are not. */

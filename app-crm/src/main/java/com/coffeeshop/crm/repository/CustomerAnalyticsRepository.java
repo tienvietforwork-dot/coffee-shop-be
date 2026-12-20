@@ -200,6 +200,12 @@ public class CustomerAnalyticsRepository {
 
     public List<Long> matchingCustomerIds(BigDecimal minSpend, BigDecimal maxSpend, Integer minOrders,
                                            Integer inactiveDays, Long favoriteCategoryId, Long favoriteCoffeeId) {
+        return matchingCustomerIds(minSpend, maxSpend, minOrders, inactiveDays, favoriteCategoryId, favoriteCoffeeId, null);
+    }
+
+    public List<Long> matchingCustomerIds(BigDecimal minSpend, BigDecimal maxSpend, Integer minOrders,
+                                           Integer inactiveDays, Long favoriteCategoryId, Long favoriteCoffeeId,
+                                           Long purchasedCoffeeId) {
         StringBuilder sql = new StringBuilder("select c.id from customers c where c.del_flag = false");
         if (minSpend != null || maxSpend != null) {
             sql.append(" and (select coalesce(sum(o.total_amount), 0) from orders o where o.customer_id = c.id and o.del_flag = false and o.status = 'COMPLETED')");
@@ -218,6 +224,9 @@ public class CustomerAnalyticsRepository {
         if (favoriteCoffeeId != null) {
             sql.append(" and (select co.id from orders o join order_items oi on oi.order_id = o.id and oi.del_flag = false join coffees co on co.id = oi.coffee_id and co.del_flag = false where o.customer_id = c.id and o.del_flag = false and o.status = 'COMPLETED' group by co.id order by sum(oi.quantity) desc, co.id asc limit 1) = :coffeeId");
         }
+        if (purchasedCoffeeId != null) {
+            sql.append(" and exists (select 1 from orders o join order_items oi on oi.order_id = o.id and oi.del_flag = false where o.customer_id = c.id and o.del_flag = false and o.status = 'COMPLETED' and oi.coffee_id = :purchasedCoffeeId)");
+        }
         sql.append(" order by c.id");
         Query query = entityManager.createNativeQuery(sql.toString());
         if (minSpend != null) query.setParameter("minSpend", minSpend);
@@ -226,6 +235,7 @@ public class CustomerAnalyticsRepository {
         if (inactiveDays != null) query.setParameter("inactiveSince", LocalDateTime.now().minusDays(inactiveDays));
         if (favoriteCategoryId != null) query.setParameter("categoryId", favoriteCategoryId);
         if (favoriteCoffeeId != null) query.setParameter("coffeeId", favoriteCoffeeId);
+        if (purchasedCoffeeId != null) query.setParameter("purchasedCoffeeId", purchasedCoffeeId);
         List<?> rows = query.getResultList();
         return rows.stream().map(row -> ((Number) row).longValue()).toList();
     }

@@ -381,6 +381,31 @@ public class OnlinePaymentService {
         return paymentRepository.findByStatusOrderByIdAsc(PaymentStatus.REFUND_PENDING);
     }
 
+    // ---- job: tự hoàn lại khi lỗi tạm thời --------------------------------------
+
+    /** VNPAY không phản hồi (null), yêu cầu trùng / đang xử lý (94), lỗi khác (99): thử lại sau có thể được */
+    private static final Set<String> TRANSIENT_REFUND_CODES = Set.of("94", "99");
+
+    /**
+     * Các khoản chờ hoàn tay mà lần hoàn gần nhất chỉ lỗi tạm thời, đã qua {@code gapMinutes} phút và chưa thử quá
+     * {@code maxAttempts} lần. Lỗi hẳn (không tìm thấy giao dịch, sai số tiền…) thì để nhân viên hoàn tay.
+     */
+    @Transactional(readOnly = true)
+    public List<Long> refundsToRetry(int maxAttempts, int gapMinutes) {
+        LocalDateTime before = LocalDateTime.now().minusMinutes(gapMinutes);
+        List<Long> ids = new ArrayList<>();
+        for (Payment p : paymentRepository.findByStatusOrderByIdAsc(PaymentStatus.REFUND_PENDING)) {
+            List<PaymentTransaction> refunds = txRepository.findByPaymentIdOrderByIdDesc(p.getId()).stream()
+                    .filter(t -> "REFUND".equals(t.getType())).toList();
+            if (refunds.isEmpty() || refunds.size() >= maxAttempts) continue;
+            PaymentTransaction last = refunds.get(0);
+            boolean transientError = last.getStatus() == PaymentTransactionStatus.FAILED
+                    && (last.getResponseCode() == null || TRANSIENT_REFUND_CODES.contains(last.getResponseCode()));
+            if (transientError && last.getCreatedAt().isBefore(before)) ids.add(p.getId());
+        }
+        return ids;
+    }
+
     /** null when the gateway and the shop agree */
     private String mismatch(PaymentTransaction t) {
         Payment p = t.getPayment();

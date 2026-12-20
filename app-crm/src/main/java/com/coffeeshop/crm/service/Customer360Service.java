@@ -54,6 +54,7 @@ public class Customer360Service {
     private final CustomerAnalyticsRepository analyticsRepository;
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final CustomerAuditService auditService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -92,7 +93,9 @@ public class Customer360Service {
         customer.setDateOfBirth(request.getDateOfBirth());
         customer.setGender(request.getGender());
         customer.setDescription(request.getDescription());
-        return customerRepository.save(customer);
+        Customer saved = customerRepository.save(customer);
+        auditService.record(saved.getId(), "PROFILE_CREATED", "CRM_CUSTOMER_360", Map.of());
+        return saved;
     }
 
     @Transactional
@@ -123,6 +126,7 @@ public class Customer360Service {
             } catch (Exception e) {
                 throw new IllegalStateException("Không lưu được lịch sử thay đổi hồ sơ", e);
             }
+            auditService.record(id, "PROFILE_UPDATED", "CRM_CUSTOMER_360", Map.of("before", before, "after", after));
         }
         return saved;
     }
@@ -196,7 +200,9 @@ public class Customer360Service {
                 String description = optionalCell(row, column(columns, "description", "mo ta", "mô tả"));
                 if (description != null && description.length() > 10000) throw new IllegalArgumentException("Mô tả tối đa 10.000 ký tự");
                 c.setDescription(description);
-                customerRepository.save(c); imported++;
+                Customer saved = customerRepository.save(c);
+                auditService.record(saved.getId(), "PROFILE_IMPORTED", "CRM_CUSTOMER_CSV", Map.of("row", rowIndex + 1));
+                imported++;
             } catch (Exception e) {
                 Map<String, Object> issue = new LinkedHashMap<>(); issue.put("row", rowIndex + 1);
                 issue.put("message", e.getMessage() == null ? "Dữ liệu không hợp lệ" : e.getMessage()); errors.add(issue);
@@ -307,21 +313,38 @@ public class Customer360Service {
     }
 
     @Transactional
-    public void mergeCustomers(Long primaryCustomerId, Long duplicateCustomerId) {
-        if (primaryCustomerId.equals(duplicateCustomerId)) {
+    public Long mergeCustomers(Long firstCustomerId, Long secondCustomerId) {
+        if (firstCustomerId.equals(secondCustomerId)) {
             throw new IllegalArgumentException("Hai hồ sơ cần gộp phải khác nhau");
         }
-        Customer primary = findCustomer(primaryCustomerId);
-        Customer duplicate = findCustomer(duplicateCustomerId);
+        Customer first = findCustomer(firstCustomerId);
+        Customer second = findCustomer(secondCustomerId);
 
-        if (!isLikelyDuplicate(primary, duplicate)) {
+        if (!isLikelyDuplicate(first, second)) {
             throw new CrmConflictException("Không thể gộp: cần họ tên trùng cùng với số điện thoại hoặc email trùng. Hãy giữ riêng nếu chưa xác nhận đây là cùng một khách.");
         }
 
-        long primaryAccounts = count("select count(*) from users where customer_id = :id and del_flag = false", primaryCustomerId);
-        long duplicateAccounts = count("select count(*) from users where customer_id = :id and del_flag = false", duplicateCustomerId);
-        if (primaryAccounts > 0 && duplicateAccounts > 0) {
-            throw new CrmConflictException("Cả hai hồ sơ đều có tài khoản đăng nhập; cần xử lý liên kết tài khoản trước khi gộp");
+        List<MergeLoginAccount> activeAccounts = activeLoginAccounts(firstCustomerId, secondCustomerId);
+        // Spec UC-83: two profiles that each own a login account are two people who signed up separately;
+        // merging would silently lock one of them out, so the merge is refused.
+        if (activeAccounts.stream().map(MergeLoginAccount::customerId).distinct().count() > 1) {
+            throw new CrmConflictException("Không thể gộp: cả hai hồ sơ đều có tài khoản đăng nhập. Chỉ gộp khi tối đa một hồ sơ có tài khoản.");
+        }
+        Long primaryCustomerId = activeAccounts.isEmpty()
+                ? newerProfile(first, second).getId()
+                : activeAccounts.get(0).customerId();
+        Long duplicateCustomerId = primaryCustomerId.equals(first.getId()) ? second.getId() : first.getId();
+        Customer primary = primaryCustomerId.equals(first.getId()) ? first : second;
+        Customer duplicate = duplicateCustomerId.equals(first.getId()) ? first : second;
+
+        // The newest active login account is retained. Older active login accounts are disabled,
+        // but stay linked to the merged source profile so their audit trail is not rewritten.
+        if (!activeAccounts.isEmpty()) {
+            Long retainedAccountId = activeAccounts.get(0).id();
+            jdbcTemplate.update("""
+                    update users set active = false, updated_at = current_timestamp
+                    where customer_id in (?, ?) and id <> ? and active = true and del_flag = false
+                    """, firstCustomerId, secondCustomerId, retainedAccountId);
         }
 
         boolean primaryHasDefaultAddress = addressRepository.findDefaultByCustomerId(primaryCustomerId).isPresent();
@@ -346,19 +369,124 @@ public class Customer360Service {
         reassign("carts", duplicateCustomerId, primaryCustomerId);
         reassign("loyalty_point_history", duplicateCustomerId, primaryCustomerId);
         reassign("voucher_details", duplicateCustomerId, primaryCustomerId);
-        if (primaryAccounts == 0 && duplicateAccounts > 0) reassign("users", duplicateCustomerId, primaryCustomerId);
+        reassignIfPresent("delivery_subscriptions", duplicateCustomerId, primaryCustomerId, true);
+        reassignIfPresent("customer_surveys", duplicateCustomerId, primaryCustomerId, false);
+        reassignIfPresent("crm_customer_data_rights_requests", duplicateCustomerId, primaryCustomerId, false);
+        reassignIfPresent("customer_profile_history", duplicateCustomerId, primaryCustomerId, false);
+        retainReferralCodeAlias(duplicateCustomerId, primaryCustomerId);
+        recordMergedProfileAlias(duplicateCustomerId, primaryCustomerId);
 
         primary.setLoyaltyPoints((primary.getLoyaltyPoints() == null ? 0 : primary.getLoyaltyPoints()) +
                 (duplicate.getLoyaltyPoints() == null ? 0 : duplicate.getLoyaltyPoints()));
+        Map<String, Object> before = profileValues(primary);
+        copyMissingProfileFields(primary, duplicate);
+        Map<String, Object> after = profileValues(primary);
         duplicate.setDelFlag(true);
+        duplicate.setDeletedAt(LocalDateTime.now());
         duplicate.setDelUser(null);
         customerRepository.save(primary);
         customerRepository.save(duplicate);
+        recordMergeProfileHistory(primaryCustomerId, before, after);
+        Map<String, Object> mergeAuditDetails = new LinkedHashMap<>();
+        mergeAuditDetails.put("primaryCustomerId", primaryCustomerId);
+        mergeAuditDetails.put("primaryCustomerName", primary.getFullName());
+        mergeAuditDetails.put("mergedCustomerId", duplicateCustomerId);
+        mergeAuditDetails.put("mergedCustomerName", duplicate.getFullName());
+        auditService.record(primaryCustomerId, "CUSTOMER_MERGED", "CRM_CUSTOMER_360", mergeAuditDetails);
+        return primaryCustomerId;
     }
 
-    private long count(String sql, Long customerId) {
-        return ((Number) entityManager.createNativeQuery(sql).setParameter("id", customerId).getSingleResult()).longValue();
+    private List<MergeLoginAccount> activeLoginAccounts(Long firstId, Long secondId) {
+        return jdbcTemplate.query("""
+                select id, customer_id, created_at from users
+                where customer_id in (?, ?) and active = true and del_flag = false
+                order by created_at desc, id desc
+                """, (rs, row) -> new MergeLoginAccount(rs.getLong("id"), rs.getLong("customer_id"),
+                rs.getTimestamp("created_at").toLocalDateTime()), firstId, secondId);
     }
+
+    private Customer newerProfile(Customer first, Customer second) {
+        int comparison = first.getCreatedAt().compareTo(second.getCreatedAt());
+        if (comparison == 0) comparison = first.getId().compareTo(second.getId());
+        return comparison >= 0 ? first : second;
+    }
+
+    private void copyMissingProfileFields(Customer target, Customer source) {
+        if (isBlank(target.getFullName())) target.setFullName(source.getFullName());
+        if (isBlank(target.getPhone())) target.setPhone(source.getPhone());
+        if (isBlank(target.getEmail())) target.setEmail(source.getEmail());
+        if (target.getDateOfBirth() == null) target.setDateOfBirth(source.getDateOfBirth());
+        if (isBlank(target.getGender())) target.setGender(source.getGender());
+        if (isBlank(target.getDescription())) target.setDescription(source.getDescription());
+    }
+
+    private boolean isBlank(String value) { return value == null || value.isBlank(); }
+
+    private void reassignIfPresent(String table, Long sourceId, Long targetId, boolean onlyActive) {
+        if (!tableExists(table)) return;
+        String activeFilter = onlyActive ? " and del_flag = false" : "";
+        jdbcTemplate.update("update " + table + " set customer_id = ? where customer_id = ?" + activeFilter,
+                targetId, sourceId);
+    }
+
+    private boolean tableExists(String table) {
+        Integer count = jdbcTemplate.queryForObject("""
+                select count(*) from information_schema.tables
+                where table_schema = current_schema() and table_name = ?
+                """, Integer.class, table);
+        return count != null && count > 0;
+    }
+
+    private void retainReferralCodeAlias(Long sourceId, Long targetId) {
+        if (!tableExists("crm_referral_codes")) return;
+        if (!tableExists("crm_referral_code_aliases")) {
+            throw new IllegalStateException("Cần chạy database/migrate_crm_customer_merge.sql trước khi gộp hồ sơ có mã giới thiệu");
+        }
+        jdbcTemplate.update("update crm_referral_code_aliases set customer_id = ? where customer_id = ?", targetId, sourceId);
+        List<Map<String, Object>> codes = jdbcTemplate.queryForList(
+                "select id, code from crm_referral_codes where customer_id = ?", sourceId);
+        if (codes.isEmpty()) return;
+        for (Map<String, Object> code : codes) {
+            jdbcTemplate.update("""
+                    insert into crm_referral_code_aliases(code, customer_id, source_referral_code_id)
+                    values (?, ?, ?)
+                    on conflict (code) do update set customer_id = excluded.customer_id,
+                        source_referral_code_id = excluded.source_referral_code_id
+                    """, code.get("code"), targetId, code.get("id"));
+        }
+    }
+
+    private void recordMergedProfileAlias(Long sourceId, Long targetId) {
+        if (!tableExists("crm_customer_merge_aliases")) {
+            throw new IllegalStateException("Cần chạy database/migrate_crm_customer_merge.sql trước khi gộp hồ sơ");
+        }
+        // Flatten prior merges so every old profile resolves directly to the current canonical profile.
+        jdbcTemplate.update("update crm_customer_merge_aliases set canonical_customer_id = ? where canonical_customer_id = ?",
+                targetId, sourceId);
+        jdbcTemplate.update("""
+                insert into crm_customer_merge_aliases(merged_customer_id, canonical_customer_id)
+                values (?, ?) on conflict (merged_customer_id) do update
+                set canonical_customer_id = excluded.canonical_customer_id, merged_at = current_timestamp
+                """, sourceId, targetId);
+    }
+
+    private void recordMergeProfileHistory(Long targetId, Map<String, Object> before,
+                                           Map<String, Object> after) {
+        if (before.equals(after) || !tableExists("customer_profile_history")) return;
+        try {
+            String actor = SecurityContextHolder.getContext().getAuthentication() == null
+                    ? "system" : SecurityContextHolder.getContext().getAuthentication().getName();
+            jdbcTemplate.update("""
+                    insert into customer_profile_history(customer_id, actor, before_values, after_values)
+                    values (?, ?, cast(? as jsonb), cast(? as jsonb))
+                    """, targetId, actor == null || actor.isBlank() ? "system" : actor,
+                    objectMapper.writeValueAsString(before), objectMapper.writeValueAsString(after));
+        } catch (Exception e) {
+            throw new IllegalStateException("Không lưu được lịch sử thay đổi hồ sơ sau khi gộp", e);
+        }
+    }
+
+    private record MergeLoginAccount(Long id, Long customerId, LocalDateTime createdAt) { }
 
     private boolean isLikelyDuplicate(Customer first, Customer second) {
         String firstName = normalize(first.getFullName());

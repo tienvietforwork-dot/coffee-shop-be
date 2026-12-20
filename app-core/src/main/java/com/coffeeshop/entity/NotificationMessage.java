@@ -39,9 +39,12 @@ public class NotificationMessage {
     /** ZNS template parameters, JSON */
     @Column(columnDefinition = "TEXT")
     private String params;
-    /** the SMS text */
-    @Column(length = 320)
+    /** the SMS text (không dấu); với tin EMAIL là nội dung có dấu */
+    @Column(length = 1000)
     private String content;
+    /** địa chỉ nhận khi channel = EMAIL (null: tin ZNS / SMS) */
+    @Column(length = 150)
+    private String email;
     @Builder.Default
     @Column(nullable = false)
     private int attempts = 0;

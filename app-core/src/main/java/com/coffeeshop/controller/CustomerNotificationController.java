@@ -21,16 +21,16 @@ public class CustomerNotificationController {
 
     private final CustomerNotificationService service;
 
-    public record TemplateRequest(Boolean enabled, String znsTemplateId, String smsContent, Boolean smsFallback) {
+    public record TemplateRequest(Boolean enabled, String znsTemplateId, String smsContent, Boolean smsFallback, Boolean emailEnabled) {
     }
 
     /** one row of the send log */
-    public record Message(Long id, String orderCode, String templateCode, String phone, String status, String channel,
+    public record Message(Long id, String orderCode, String templateCode, String phone, String email, String status, String channel,
                           String content, int attempts, String providerRef, String error, LocalDateTime sentAt,
                           LocalDateTime createdAt) {
         static Message from(NotificationMessage m) {
             return new Message(m.getId(), m.getOrder() == null ? null : m.getOrder().getOrderCode(), m.getTemplateCode(),
-                    m.getPhone(), m.getStatus(), m.getChannel(), m.getContent(), m.getAttempts(), m.getProviderRef(),
+                    m.getPhone(), m.getEmail(), m.getStatus(), m.getChannel(), m.getContent(), m.getAttempts(), m.getProviderRef(),
                     m.getError(), m.getSentAt(), m.getCreatedAt());
         }
     }
@@ -44,7 +44,7 @@ public class CustomerNotificationController {
     @PutMapping("/api/notifications/templates/{code}")
     @PreAuthorize(Perm.CAN_NOTIFICATIONS)
     public NotificationTemplate update(@PathVariable String code, @RequestBody TemplateRequest r) {
-        return service.updateTemplate(code, r.enabled(), r.znsTemplateId(), r.smsContent(), r.smsFallback());
+        return service.updateTemplate(code, r.enabled(), r.znsTemplateId(), r.smsContent(), r.smsFallback(), r.emailEnabled());
     }
 
     @GetMapping("/api/notifications/messages")

@@ -13,6 +13,8 @@ spring:
     database-platform: org.hibernate.dialect.H2Dialect
 
 app:
+  orders:
+    end-of-day-catch-up: false
   jwt:
     secret: test-secret-key-for-junit-tests-only-0123456789
     expiration-ms: 3600000

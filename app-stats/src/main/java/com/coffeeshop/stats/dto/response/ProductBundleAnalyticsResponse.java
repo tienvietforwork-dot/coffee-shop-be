@@ -8,6 +8,8 @@ public record ProductBundleAnalyticsResponse(Long bundleId, String bundleName, L
                                              Integer estimatedSoldQuantity, BigDecimal estimatedRevenue,
                                              BigDecimal standalonePrice, BigDecimal bundlePrice,
                                              BigDecimal estimatedSavingGiven,
+                                             BigDecimal estimatedCost, BigDecimal estimatedGrossProfit,
+                                             double costCoveragePercent, boolean profitAvailable,
                                              List<ComponentSales> components) {
 
     public record ComponentSales(Long coffeeId, String coffeeName, Integer requiredQuantity,

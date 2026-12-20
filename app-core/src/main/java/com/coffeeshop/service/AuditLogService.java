@@ -61,12 +61,13 @@ public class AuditLogService {
         return n;
     }
 
+    /** {@code entityId}: mã bản ghi bị thao tác (vd. hồ sơ khách số 32 khi lọc module "customers") — lịch sử thay đổi của 1 đối tượng */
     @Transactional(readOnly = true)
     public Page<AuditLog> search(LocalDate from, LocalDate to, String username, String module, boolean failed,
-                                 String keyword, int page, int size) {
+                                 String keyword, String entityId, int page, int size) {
         String kw = keyword == null || keyword.isBlank() ? null : "%" + keyword.trim().toLowerCase() + "%";
         return repository.search(from.atStartOfDay(), to.plusDays(1).atStartOfDay(), blank(username), blank(module), failed,
-                kw, PageRequest.of(page, Math.min(size, 500)));
+                kw, blank(entityId), PageRequest.of(page, Math.min(size, 500)));
     }
 
     @Transactional(readOnly = true)

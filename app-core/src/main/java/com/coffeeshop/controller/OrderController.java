@@ -118,6 +118,13 @@ public class OrderController {
         return orderService.reject(id, request.reason());
     }
 
+    /** khách bùng: đồ đã pha mà khách không nhận / không trả tiền */
+    @PostMapping("/api/orders/{id}/no-show")
+    @PreAuthorize(Perm.CAN_ORDERS)
+    public OrderResponse noShow(@PathVariable Long id, @Valid @RequestBody ReasonRequest request) {
+        return orderService.markNoShow(id, request.reason());
+    }
+
     @PostMapping("/api/orders/{id}/cancel")
     @PreAuthorize(Perm.CAN_ORDERS)
     public OrderResponse cancel(@PathVariable Long id, @Valid @RequestBody ReasonRequest request) {

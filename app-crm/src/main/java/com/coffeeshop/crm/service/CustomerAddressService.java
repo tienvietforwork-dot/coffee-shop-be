@@ -5,6 +5,7 @@ import com.coffeeshop.crm.entity.CustomerAddress;
 import com.coffeeshop.crm.exception.CrmNotFoundException;
 import com.coffeeshop.crm.repository.CustomerAddressRepository;
 import com.coffeeshop.crm.repository.CustomerRepository;
+import com.coffeeshop.crm.service.CustomerAuditService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +18,7 @@ import java.util.List;
 public class CustomerAddressService {
     private final CustomerRepository customerRepository;
     private final CustomerAddressRepository addressRepository;
+    private final CustomerAuditService auditService;
 
     @Transactional(readOnly = true)
     public List<CustomerAddress> getAddresses(Long customerId) {
@@ -30,7 +32,9 @@ public class CustomerAddressService {
         CustomerAddress address = new CustomerAddress();
         address.setCustomerId(customerId);
         apply(address, request);
-        return addressRepository.save(address);
+        CustomerAddress saved = addressRepository.save(address);
+        auditService.record(customerId, "ADDRESS_CREATED", "CRM_CUSTOMER_360", java.util.Map.of("addressId", saved.getId()));
+        return saved;
     }
 
     @Transactional
@@ -40,7 +44,9 @@ public class CustomerAddressService {
                 .filter(a -> a.getCustomerId().equals(customerId))
                 .orElseThrow(() -> new CrmNotFoundException("Không tìm thấy địa chỉ của khách hàng này"));
         apply(address, request);
-        return addressRepository.save(address);
+        CustomerAddress saved = addressRepository.save(address);
+        auditService.record(customerId, "ADDRESS_UPDATED", "CRM_CUSTOMER_360", java.util.Map.of("addressId", saved.getId()));
+        return saved;
     }
 
     @Transactional
@@ -52,6 +58,7 @@ public class CustomerAddressService {
         address.setDelFlag(true);
         address.setDelUser(null);
         addressRepository.save(address);
+        auditService.record(customerId, "ADDRESS_DELETED", "CRM_CUSTOMER_360", java.util.Map.of("addressId", addressId));
     }
 
     private void apply(CustomerAddress address, CustomerAddressRequest request) {

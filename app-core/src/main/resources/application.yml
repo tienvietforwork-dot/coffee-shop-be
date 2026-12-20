@@ -12,6 +12,23 @@ spring:
     password: ${SPRING_DATASOURCE_PASSWORD:postgres}
     driver-class-name: org.postgresql.Driver
 
+  # SMTP cho email thông báo đơn (chỉ dùng khi MAIL_MODE=smtp). Gmail: smtp.gmail.com + mật khẩu ứng dụng
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+          connectiontimeout: 10000
+          timeout: 10000
+          writetimeout: 10000
+
   jpa:
     hibernate:
       # Schema is managed by hand directly on the shared Neon database via
@@ -61,6 +78,11 @@ app:
       return-url: ${VNPAY_RETURN_URL:http://localhost:5173/payment/result}
       public-api-base: ${PUBLIC_API_BASE:http://localhost:8080}
       expire-minutes: 15
+    # job tự hoàn lại khoản chờ hoàn tay khi VNPAY chỉ lỗi tạm thời (không phản hồi / mã 94, 99)
+    refund-retry:
+      scan-ms: 300000
+      gap-minutes: 10
+      max-attempts: 3
   delivery:
     # gợi ý địa chỉ + đo km: auto = Google (GOOGLE_MAPS_API_KEY) → Goong (GOONG_API_KEY) → OpenStreetMap miễn phí
     distance:
@@ -80,6 +102,17 @@ app:
       secret-key: ${ESMS_SECRET_KEY:}
       brandname: ${ESMS_BRANDNAME:COFFEEHOLIC}
       oa-id: ${ZALO_OA_ID:}
+    # thông báo đơn qua email (miễn phí): simulated (mặc định, chỉ ghi nhật ký) | smtp (gửi thật qua spring.mail.*)
+    email:
+      mode: ${MAIL_MODE:simulated}
+      from: ${MAIL_FROM:${MAIL_USERNAME:no-reply@coffeeholic.vn}}
+      from-name: ${MAIL_FROM_NAME:Coffeeholic}
+  # chatbot khách: có ANTHROPIC_API_KEY thì dùng Claude, không có thì trả lời theo câu hỏi thường gặp (miễn phí)
+  chatbot:
+    api-key: ${ANTHROPIC_API_KEY:}
+    model: ${CHATBOT_MODEL:claude-haiku-5-5}
+    max-messages-per-hour: ${CHATBOT_MAX_PER_HOUR:40}
+    history-messages: 10
 
 management:
   endpoints:
@@ -89,6 +122,11 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    # Render chờ /actuator/health = UP mới coi là deploy xong: không để SMTP (email thông báo đơn, có thể chưa cấu hình
+    # hoặc Gmail chặn) làm cả app "DOWN" — lỗi gửi mail đã ghi ở nhật ký tin
+    mail:
+      enabled: false
 
 springdoc:
   default-produces-media-type: application/json   # application/json instead of */*

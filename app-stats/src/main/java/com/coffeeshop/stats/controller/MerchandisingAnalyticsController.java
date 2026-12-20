@@ -34,10 +34,11 @@ public class MerchandisingAnalyticsController {
     @GetMapping(value="/export",produces="text/csv")
     public ResponseEntity<byte[]> export(@RequestParam LocalDate from,@RequestParam LocalDate to) {
         Map<String,Object> data=service.report(from,to);
-        StringBuilder csv=new StringBuilder("section,id,name,orders,completed_orders,units_sold,revenue,aov,impressions,clicks,accepts,add_to_cart\r\n");
+        StringBuilder csv=new StringBuilder("section,id,name,orders,completed_orders,units_sold,revenue,aov,impressions,clicks,accepts,add_to_cart,attributed_orders,attributed_units,attributed_revenue,converted_impressions,conversion_rate\r\n");
         @SuppressWarnings("unchecked") Map<String,Object> orders=(Map<String,Object>)data.get("orders");
         appendCsvRow(csv,"orders","","Tổng quan",
-                orders.getOrDefault("orders",0),0,0,orders.getOrDefault("revenue",0),orders.getOrDefault("aov",0),0,0,0,0);
+                orders.getOrDefault("orders",0),0,0,orders.getOrDefault("revenue",0),orders.getOrDefault("aov",0),
+                0,0,0,0,0,0,0,0,0);
         for (String key:List.of("products","bundles","crossSell","upsell","recommendations")) {
             @SuppressWarnings("unchecked") List<Map<String,Object>> rows=(List<Map<String,Object>>)data.get(key);
             for (var row:rows) {
@@ -47,8 +48,21 @@ public class MerchandisingAnalyticsController {
                         row.getOrDefault("orders",0),row.getOrDefault("completed_orders",0),row.getOrDefault("units_sold",0),
                         row.getOrDefault("line_revenue",row.getOrDefault("revenue",0)),row.getOrDefault("aov",0),
                         row.getOrDefault("impressions",0),row.getOrDefault("clicks",0),
-                        row.getOrDefault("accepts",0),row.getOrDefault("add_to_cart",0));
+                        row.getOrDefault("accepts",0),row.getOrDefault("add_to_cart",0),
+                        row.getOrDefault("attributed_orders",0),row.getOrDefault("attributed_units",0),
+                        row.getOrDefault("attributed_revenue",0),row.getOrDefault("converted_impressions",0),
+                        row.getOrDefault("conversion_rate",0));
             }
+        }
+        @SuppressWarnings("unchecked") List<Map<String,Object>> placements=(List<Map<String,Object>>)data.get("placementSections");
+        for (var row:placements) {
+            Object section=row.get("section");
+            appendCsvRow(csv,"placement",section,section,
+                    row.getOrDefault("attributed_orders",0),row.getOrDefault("attributed_orders",0),
+                    row.getOrDefault("attributed_units",0),row.getOrDefault("attributed_revenue",0),0,
+                    row.getOrDefault("impressions",0),row.getOrDefault("clicks",0),0,0,
+                    row.getOrDefault("attributed_orders",0),row.getOrDefault("attributed_units",0),
+                    row.getOrDefault("attributed_revenue",0),0,0);
         }
         byte[] bytes=("\uFEFF"+csv).getBytes(StandardCharsets.UTF_8);
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=merchandising-analytics.csv")

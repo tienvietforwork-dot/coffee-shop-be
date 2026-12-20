@@ -10,6 +10,7 @@ import com.coffeeshop.crm.entity.Customer;
 import com.coffeeshop.crm.entity.CustomerGroupMember;
 import com.coffeeshop.crm.repository.CustomerRepository;
 import com.coffeeshop.crm.service.CustomerGroupService;
+import com.coffeeshop.crm.service.CustomerAuditService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -31,6 +32,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 public class CustomerGroupController {
     private final CustomerGroupService customerGroupService;
     private final CustomerRepository customerRepository;
+    private final CustomerAuditService auditService;
 
     @GetMapping("/classification-config")
     public ResponseEntity<CustomerGroupService.ClassificationConfig> classificationConfig() {
@@ -105,6 +107,8 @@ public class CustomerGroupController {
                     .append(csv(group.getName())).append(',').append(member.getAddedAt() == null ? "" : member.getAddedAt())
                     .append("\r\n");
         }
+        auditService.recordMany(members.stream().map(CustomerGroupMember::getCustomerId).toList(),
+                "CUSTOMER_EXPORT", "CRM_GROUP_EXPORT", java.util.Map.of("groupId", id, "format", "CSV"));
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=customer-group-" + id + ".csv")
                 .contentType(new MediaType("text", "csv", java.nio.charset.StandardCharsets.UTF_8))

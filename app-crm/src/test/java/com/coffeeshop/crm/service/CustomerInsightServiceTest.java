@@ -1,5 +1,6 @@
 package com.coffeeshop.crm.service;
 
+import com.coffeeshop.crm.repository.CustomerAdvancedInsightRepository;
 import com.coffeeshop.crm.repository.CustomerAnalyticsRepository;
 import com.coffeeshop.crm.repository.CustomerInsightRepository;
 import com.coffeeshop.crm.repository.CustomerRepository;
@@ -13,6 +14,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -22,23 +24,32 @@ class CustomerInsightServiceTest {
     @Mock CustomerInsightRepository insightRepository;
     @Mock CustomerAnalyticsRepository analyticsRepository;
     @Mock CustomerRepository customerRepository;
+    @Mock CustomerAdvancedInsightRepository advancedInsightRepository;
     @InjectMocks CustomerInsightService insightService;
 
     @Test
-    void cohortAllowsUnboundedDateRange() {
-        when(insightRepository.cohort(null, null)).thenReturn(List.of());
+    void repurchaseCohortsNormalizesToFirstDayOfMonth() {
+        LocalDate from = LocalDate.of(2026, 1, 1);
+        LocalDate to = LocalDate.of(2026, 3, 1);
+        when(advancedInsightRepository.repurchaseCohorts(from, to, 6)).thenReturn(List.of());
 
-        insightService.cohorts(null, null);
+        insightService.repurchaseCohorts(LocalDate.of(2026, 1, 15), LocalDate.of(2026, 3, 31), 6);
 
-        verify(insightRepository).cohort(null, null);
+        verify(advancedInsightRepository).repurchaseCohorts(from, to, 6);
     }
 
     @Test
-    void cohortRejectsReversedRangeBeforeQuerying() {
-        assertThrows(IllegalArgumentException.class, () -> insightService.cohorts(
-                LocalDate.of(2026, 10, 29), LocalDate.of(2026, 10, 28)));
+    void repurchaseCohortsRejectsInvalidRangeBeforeQuerying() {
+        assertThrows(IllegalArgumentException.class, () -> insightService.repurchaseCohorts(null, LocalDate.of(2026, 1, 1), 6));
+        assertThrows(IllegalArgumentException.class, () -> insightService.repurchaseCohorts(
+                LocalDate.of(2026, 10, 1), LocalDate.of(2026, 9, 1), 6));
+        assertThrows(IllegalArgumentException.class, () -> insightService.repurchaseCohorts(
+                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1), 0));
+        assertThrows(IllegalArgumentException.class, () -> insightService.repurchaseCohorts(
+                LocalDate.of(2020, 1, 1), LocalDate.of(2026, 1, 1), 6));
 
-        verify(insightRepository, never()).cohort(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        verify(advancedInsightRepository, never()).repurchaseCohorts(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), anyInt());
     }
 
     @Test

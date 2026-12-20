@@ -58,7 +58,9 @@ public class DeliveryFeeService {
     /** {@code freeShipGroupIds}: nhóm khách CRM được miễn phí ship; {@code groups}: mọi nhóm CRM để chọn (chỉ đọc) */
     public record Settings(String shopAddress, Double shopLat, Double shopLng, LocalTime openTime, LocalTime closeTime,
                            BigDecimal freeShipThreshold, BigDecimal minOrderAmount,
-                           List<Long> freeShipGroupIds, List<Group> groups, String provider) {
+                           List<Long> freeShipGroupIds, List<Group> groups, String provider,
+                           /** khách đã bùng ≥ N đơn thì đặt online / QR phải trả trước; 0 = tắt; null khi lưu = giữ nguyên */
+                           Integer noShowLimit) {
     }
 
     public record Group(Long id, String name) {
@@ -88,11 +90,19 @@ public class DeliveryFeeService {
 
     // ---- cửa hàng ----------------------------------------------------------------
 
+    /** khách đã bùng ≥ N đơn thì đặt online / QR phải trả trước; 0 = tắt */
+    @Transactional(readOnly = true)
+    public int noShowLimit() {
+        Integer n = setting().getNoShowLimit();
+        return n == null ? 0 : n;
+    }
+
     @Transactional(readOnly = true)
     public Settings settings() {
         DeliverySetting s = setting();
         return new Settings(s.getShopAddress(), s.getShopLat(), s.getShopLng(), s.getOpenTime(), s.getCloseTime(),
-                s.getFreeShipThreshold(), s.getMinOrderAmount(), s.freeShipGroups(), groups(), distance.provider());
+                s.getFreeShipThreshold(), s.getMinOrderAmount(), s.freeShipGroups(), groups(), distance.provider(),
+                s.getNoShowLimit());
     }
 
     /** địa chỉ quán đổi (hoặc chưa có toạ độ) thì đo lại toạ độ */
@@ -109,6 +119,10 @@ public class DeliveryFeeService {
         s.setCloseTime(r.closeTime());
         s.setFreeShipThreshold(positiveOrNull(r.freeShipThreshold()));
         s.setMinOrderAmount(positiveOrNull(r.minOrderAmount()));
+        if (r.noShowLimit() != null) {
+            if (r.noShowLimit() < 0 || r.noShowLimit() > 99) throw new BadRequestException("Số lần bùng phải từ 0 đến 99");
+            s.setNoShowLimit(r.noShowLimit());
+        }
         List<Long> ids = r.freeShipGroupIds() == null ? List.of() : r.freeShipGroupIds().stream().filter(Objects::nonNull).distinct().toList();
         s.setFreeShipGroupIds(ids.isEmpty() ? null : ids.stream().map(String::valueOf).collect(Collectors.joining(",")));
         if (moved || s.getShopLat() == null || s.getShopLng() == null) {
@@ -216,6 +230,11 @@ public class DeliveryFeeService {
      */
     @Transactional(readOnly = true)
     public Rule rule(String address, Long customerId) {
+        return rule(address, customerId, null, null);
+    }
+
+    /** {@code lat} / {@code lng}: điểm khách xác nhận trên bản đồ — đo km tới đúng điểm đó thay vì tra lại theo chữ */
+    public Rule rule(String address, Long customerId, Double lat, Double lng) {
         if (address == null || address.isBlank()) return null;
         String[] parts = address.split(",");
         if (parts.length < 3) throw new BadRequestException("Địa chỉ giao cần đủ số nhà / đường, phường / xã, tỉnh / thành phố");
@@ -225,7 +244,8 @@ public class DeliveryFeeService {
         BigDecimal km = null;
         try { // quãng đường chỉ để hiển thị / vẽ tuyến; không thấy số nhà thì đo tới trung tâm phường
             DistanceGateway.Point shop = shopPoint(s);
-            Located to = locate(address, shop);
+            Located to = lat != null && lng != null
+                    ? new Located(new DistanceGateway.Point(lat, lng), Precision.ADDRESS) : locate(address, shop);
             if (to != null) {
                 var route = distance.route(shop, to.point());
                 km = BigDecimal.valueOf(route.km()).setScale(2, RoundingMode.HALF_UP);
@@ -302,6 +322,23 @@ public class DeliveryFeeService {
      * Toạ độ một địa chỉ giao (bản đồ tuyến giao). Khách gõ số nhà / đường tuỳ ý nên bản đồ có thể không biết: khi đó lấy
      * trung tâm phường / xã, rồi tới trung tâm tỉnh (đánh dấu {@link Precision}). Không tìm được gì: null.
      */
+    /** địa chỉ đã lưu: điểm khách chấm trên bản đồ nếu có, không thì tra theo chữ */
+    public Located locateOrNull(com.coffeeshop.entity.CustomerAddress a) {
+        if (a.getLat() != null && a.getLng() != null) return new Located(new DistanceGateway.Point(a.getLat(), a.getLng()), Precision.ADDRESS);
+        return locateOrNull(a.getAddress());
+    }
+
+    /** địa chỉ khách chấm trên bản đồ → chữ (null khi bản đồ không biết) */
+    public String reverse(double lat, double lng) {
+        return distance.reverse(new DistanceGateway.Point(lat, lng));
+    }
+
+    /** chữ → toạ độ để bản đồ ở trang đặt hàng tự định vị (null khi không tìm thấy) */
+    @Transactional(readOnly = true)
+    public Located geocodeOrNull(String address) {
+        return locateOrNull(address);
+    }
+
     public Located locateOrNull(String address) {
         DeliverySetting s = setting();
         return locate(address, s.getShopLat() == null ? null : new DistanceGateway.Point(s.getShopLat(), s.getShopLng()));

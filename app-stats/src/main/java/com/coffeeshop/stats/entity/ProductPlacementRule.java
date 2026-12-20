@@ -57,6 +57,21 @@ public class ProductPlacementRule extends AuditableEntity {
     @Column(nullable = false)
     private boolean active = true;
 
+    @Column(nullable = false)
+    private boolean excluded;
+
+    @Column(name = "exclusion_reason", length = 255)
+    private String exclusionReason;
+
+    @Column(name = "audience_segment", nullable = false, length = 30)
+    private String audienceSegment = "ALL";
+
+    @Column(name = "rotation_interval_minutes")
+    private Integer rotationIntervalMinutes;
+
+    @Column(name = "appearance_limit")
+    private Integer appearanceLimit;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "publication_status", nullable = false, length = 20)
     private PublicationStatus publicationStatus = PublicationStatus.DRAFT;

@@ -1,6 +1,7 @@
 package com.coffeeshop.crm.controller;
 
 import com.coffeeshop.crm.repository.CustomerInsightRepository;
+import com.coffeeshop.crm.repository.CustomerAdvancedInsightRepository;
 import com.coffeeshop.crm.dto.response.CustomerInsightResponses.CustomerGrowthResponse;
 import com.coffeeshop.crm.dto.response.CustomerInsightResponses.CustomerMetricResponse;
 import com.coffeeshop.crm.dto.response.CustomerInsightResponses.CustomerValueResponse;
@@ -13,6 +14,7 @@ import com.coffeeshop.crm.dto.response.CustomerInsightResponses.ProductAffinityR
 import com.coffeeshop.crm.dto.response.CustomerInsightResponses.RepeatedComplaintResponse;
 import com.coffeeshop.crm.dto.response.CustomerInsightResponses.SalesTrendResponse;
 import com.coffeeshop.crm.service.CustomerInsightService;
+import com.coffeeshop.crm.service.CustomerAuditService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -31,6 +33,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 @Tag(name = "Báo cáo và phân tích khách hàng", description = "Thống kê hành vi mua, giá trị, nhóm, tăng trưởng và phản hồi khách hàng")
 public class CustomerInsightController {
     private final CustomerInsightService insightService;
+    private final CustomerAuditService auditService;
 
     @GetMapping("/top-customers")
     @Operation(summary = "Xếp hạng khách theo chi tiêu, số đơn hoặc giá trị đơn trung bình")
@@ -157,6 +160,42 @@ public class CustomerInsightController {
                 .map(row -> new RepeatedComplaintResponse(row.topic(), row.complaintCount(), row.customerCount())).toList());
     }
 
+    @GetMapping("/rfm")
+    @Operation(summary = "Phân tích khách hàng theo mức độ gần đây, tần suất và chi tiêu")
+    public ResponseEntity<List<CustomerAdvancedInsightRepository.RfmRow>> rfm(
+            @RequestParam(required = false) LocalDate fromDate, @RequestParam(required = false) LocalDate toDate) {
+        return ResponseEntity.ok(insightService.rfm(fromDate, toDate));
+    }
+
+    @GetMapping("/purchase-peaks")
+    @Operation(summary = "Thống kê ngày trong tuần và khung giờ có nhiều đơn thành công")
+    public ResponseEntity<CustomerInsightService.PurchasePeaks> purchasePeaks(
+            @RequestParam(required = false) LocalDate fromDate, @RequestParam(required = false) LocalDate toDate) {
+        return ResponseEntity.ok(insightService.purchasePeaks(fromDate, toDate));
+    }
+
+    @GetMapping("/repurchase-cohorts")
+    @Operation(summary = "Theo dõi tỷ lệ khách quay lại theo tháng bắt đầu mua")
+    public ResponseEntity<List<CustomerAdvancedInsightRepository.CohortRow>> repurchaseCohorts(
+            @RequestParam LocalDate fromMonth, @RequestParam LocalDate toMonth,
+            @RequestParam(defaultValue = "12") int months) {
+        return ResponseEntity.ok(insightService.repurchaseCohorts(fromMonth, toMonth, months));
+    }
+
+    @GetMapping("/staff-care")
+    @Operation(summary = "Báo cáo số lượng và kết quả chăm sóc theo nhân viên")
+    public ResponseEntity<List<CustomerAdvancedInsightRepository.StaffCareRow>> staffCare(
+            @RequestParam(required = false) LocalDate fromDate, @RequestParam(required = false) LocalDate toDate) {
+        return ResponseEntity.ok(insightService.staffCare(fromDate, toDate));
+    }
+
+    @GetMapping("/clv-estimates")
+    @Operation(summary = "Ước tính chi tiêu 12 tháng tới theo lịch sử của khách hàng")
+    public ResponseEntity<List<CustomerAdvancedInsightRepository.ClvRow>> clvEstimates(
+            @RequestParam(defaultValue = "100") int limit) {
+        return ResponseEntity.ok(insightService.clv(limit));
+    }
+
     @GetMapping(value = "/top-customers/export", produces = "text/csv")
     @Operation(summary = "Xuất bảng xếp hạng khách hàng ra CSV")
     public ResponseEntity<byte[]> exportTopCustomers(@RequestParam(required = false) LocalDate fromDate,
@@ -164,6 +203,8 @@ public class CustomerInsightController {
                                                        @RequestParam(defaultValue = "500") int limit,
                                                        @RequestParam(defaultValue = "spend") String sortBy) {
         List<CustomerInsightRepository.CustomerMetricRow> customers = insightService.topCustomers(fromDate, toDate, limit, sortBy);
+        auditService.recordMany(customers.stream().map(CustomerInsightRepository.CustomerMetricRow::customerId).toList(),
+                "CUSTOMER_EXPORT", "CRM_INSIGHTS_EXPORT", java.util.Map.of("format", "CSV", "sortBy", sortBy));
         StringBuilder csv = new StringBuilder("customer_id,full_name,phone,total_spend,total_orders,average_order_value,last_order_at,days_since_last_order\r\n");
         for (var customer : customers) {
             csv.append(customer.customerId()).append(',')

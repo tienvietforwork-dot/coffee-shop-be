@@ -1,8 +1,10 @@
 package com.coffeeshop.crm.service;
 
 import com.coffeeshop.crm.dto.request.InteractionRequest;
+import com.coffeeshop.crm.dto.request.BulkInteractionAssignmentRequest;
 import com.coffeeshop.crm.dto.request.InteractionCloseRequest;
 import com.coffeeshop.crm.dto.request.InteractionUpdateRequest;
+import com.coffeeshop.crm.dto.response.BulkInteractionAssignmentResponse;
 import com.coffeeshop.crm.entity.Interaction;
 import com.coffeeshop.crm.exception.CrmNotFoundException;
 import com.coffeeshop.crm.repository.CustomerRepository;
@@ -17,6 +19,9 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.LinkedHashSet;
+import java.util.List;
+
 /** Ghi nhận và xử lý vòng đời tương tác: phân công, nhắc chăm sóc, kết quả và hiển thị cho khách. */
 @Service
 @RequiredArgsConstructor
@@ -27,13 +32,27 @@ public class InteractionService {
     @PersistenceContext private EntityManager entityManager;
 
     @Transactional(readOnly = true)
-    public Page<Interaction> list(Long customerId, int page, int size) {
+    public Page<Interaction> list(Long customerId, String status, String channel, java.time.LocalDate fromDate,
+                                  java.time.LocalDate toDate, String search, int page, int size) {
         if (customerId != null && !customerRepository.existsById(customerId)) {
             throw new CrmNotFoundException("Không tìm thấy khách hàng ID " + customerId);
         }
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new IllegalArgumentException("fromDate phải nhỏ hơn hoặc bằng toDate");
+        }
+        if (status != null && !List.of("OPEN", "FOLLOW_UP", "CLOSED").contains(status)) {
+            throw new IllegalArgumentException("status không hợp lệ");
+        }
+        if (channel != null && !List.of("CALL", "CHAT", "EMAIL", "IN_STORE", "NOTE").contains(channel)) {
+            throw new IllegalArgumentException("channel không hợp lệ");
+        }
+        String normalizedSearch = search == null ? "" : search.trim().toLowerCase(java.util.Locale.ROOT);
+        if (normalizedSearch.length() > 100) throw new IllegalArgumentException("Từ khóa tìm kiếm tối đa 100 ký tự");
         PageRequest pageable = PageRequest.of(page, size);
-        return customerId == null ? interactionRepository.findAllByDelFlagFalseOrderByOccurredAtDesc(pageable)
-                : interactionRepository.findAllByCustomerIdAndDelFlagFalseOrderByOccurredAtDesc(customerId, pageable);
+        return interactionRepository.search(customerId, status, channel,
+                fromDate == null ? java.time.LocalDate.of(1900, 1, 1).atStartOfDay() : fromDate.atStartOfDay(),
+                toDate == null ? java.time.LocalDate.of(9999, 12, 30).plusDays(1).atStartOfDay() : toDate.plusDays(1).atStartOfDay(),
+                normalizedSearch, "%" + normalizedSearch + "%", pageable);
     }
 
     @Transactional(readOnly = true)
@@ -89,6 +108,36 @@ public class InteractionService {
         interaction.setVisibleToCustomer(Boolean.TRUE.equals(request.getVisibleToCustomer()));
         interaction.setStatus(request.getRemindAt() == null ? "OPEN" : "FOLLOW_UP");
         return interactionRepository.save(interaction);
+    }
+
+    @Transactional
+    public BulkInteractionAssignmentResponse assignBatch(BulkInteractionAssignmentRequest request) {
+        List<Long> customerIds = request.customerIds();
+        LinkedHashSet<Long> uniqueIds = new LinkedHashSet<>(customerIds);
+        if (uniqueIds.size() != customerIds.size()) {
+            throw new IllegalArgumentException("Danh sách có khách hàng bị chọn trùng");
+        }
+
+        requireStaff(request.staffId());
+        List<Interaction> assignments = customerRepository.findAllById(uniqueIds).stream()
+                .map(customer -> {
+                    Interaction interaction = new Interaction();
+                    interaction.setCustomerId(customer.getId());
+                    interaction.setChannel(request.channel());
+                    interaction.setContent(request.content().trim());
+                    interaction.setNote(request.note());
+                    interaction.setStaffId(request.staffId());
+                    interaction.setRemindAt(request.remindAt());
+                    interaction.setStatus(request.remindAt() == null ? "OPEN" : "FOLLOW_UP");
+                    interaction.setVisibleToCustomer(false);
+                    return interaction;
+                }).toList();
+
+        if (assignments.size() != uniqueIds.size()) {
+            throw new CrmNotFoundException("Danh sách có khách hàng không tồn tại hoặc đã bị xóa");
+        }
+        interactionRepository.saveAll(assignments);
+        return new BulkInteractionAssignmentResponse(assignments.size(), request.staffId(), request.channel(), request.remindAt());
     }
 
     @Transactional

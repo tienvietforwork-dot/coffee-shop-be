@@ -29,14 +29,27 @@ public class DiningTable extends BaseEntity {
     private String tableNo;
     @Column(name = "qr_code", nullable = false, length = 255)
     private String qrCode;
-    /** tầng (Tầng trệt, Lầu 1…): sơ đồ bàn ở màn order tại quầy nhóm theo tầng rồi theo khu vực */
-    @Column(length = 50)
-    private String floor;
-    @Column(length = 50)
-    private String area;
+    /** tầng: sơ đồ bàn ở màn order tại quầy nhóm theo tầng rồi theo khu vực; null = chưa xếp tầng */
+    @ManyToOne
+    @JoinColumn(name = "floor_id")
+    private TableFloor tableFloor;
+    /** khu vực, luôn thuộc {@link #tableFloor}; null = chưa xếp khu vực */
+    @ManyToOne
+    @JoinColumn(name = "area_id")
+    private TableArea tableArea;
     private Integer capacity;
     @Builder.Default
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private TableStatus status = TableStatus.AVAILABLE;
+
+    /** tên tầng, cho các màn chỉ cần hiển thị */
+    public String getFloor() {
+        return tableFloor == null ? null : tableFloor.getName();
+    }
+
+    /** tên khu vực, cho các màn chỉ cần hiển thị */
+    public String getArea() {
+        return tableArea == null ? null : tableArea.getName();
+    }
 }

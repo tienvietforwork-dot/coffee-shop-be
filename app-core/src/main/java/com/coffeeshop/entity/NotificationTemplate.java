@@ -31,6 +31,10 @@ public class NotificationTemplate {
     /** gửi SMS khi ZNS lỗi */
     @Column(name = "sms_fallback", nullable = false)
     private boolean smsFallback;
+    /** gửi thêm email nếu khách có email (kênh miễn phí) */
+    @Builder.Default
+    @Column(name = "email_enabled", nullable = false)
+    private boolean emailEnabled = true;
     @Column(name = "updated_by", length = 50)
     private String updatedBy;
 }

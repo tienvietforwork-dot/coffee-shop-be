@@ -1,9 +1,11 @@
 package com.coffeeshop.crm.controller;
 
 import com.coffeeshop.crm.dto.request.InteractionRequest;
+import com.coffeeshop.crm.dto.request.BulkInteractionAssignmentRequest;
 import com.coffeeshop.crm.dto.request.InteractionCloseRequest;
 import com.coffeeshop.crm.dto.request.InteractionUpdateRequest;
 import com.coffeeshop.crm.dto.response.InteractionResponse;
+import com.coffeeshop.crm.dto.response.BulkInteractionAssignmentResponse;
 import com.coffeeshop.crm.dto.response.InteractionReminderNotificationResponse;
 import com.coffeeshop.crm.service.InteractionService;
 import jakarta.validation.Valid;
@@ -26,10 +28,16 @@ public class InteractionController {
     @GetMapping
     @Operation(summary = "Danh sách lịch sử tương tác")
     public ResponseEntity<Page<InteractionResponse>> list(@RequestParam(required = false) Long customerId,
+                                  @RequestParam(required = false) String status,
+                                  @RequestParam(required = false) String channel,
+                                  @RequestParam(required = false) java.time.LocalDate fromDate,
+                                  @RequestParam(required = false) java.time.LocalDate toDate,
+                                  @RequestParam(required = false) String search,
                                   @RequestParam(defaultValue = "0") int page,
                                   @RequestParam(defaultValue = "20") int size) {
         validatePage(page, size);
-        return ResponseEntity.ok(interactionService.list(customerId, page, size).map(InteractionResponse::from));
+        return ResponseEntity.ok(interactionService.list(customerId, status, channel, fromDate, toDate, search, page, size)
+                .map(InteractionResponse::from));
     }
 
     @GetMapping("/reminders")
@@ -63,6 +71,13 @@ public class InteractionController {
     public ResponseEntity<InteractionResponse> create(@Valid @RequestBody InteractionRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(InteractionResponse.from(interactionService.create(request)));
+    }
+
+    @PostMapping("/bulk-assign")
+    @Operation(summary = "Phân công lịch chăm sóc cho nhiều khách hàng")
+    public ResponseEntity<BulkInteractionAssignmentResponse> assignBatch(
+            @Valid @RequestBody BulkInteractionAssignmentRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(interactionService.assignBatch(request));
     }
 
     @GetMapping("/{id}")

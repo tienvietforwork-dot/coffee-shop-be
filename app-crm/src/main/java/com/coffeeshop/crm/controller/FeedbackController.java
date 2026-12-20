@@ -6,6 +6,7 @@ import com.coffeeshop.crm.dto.request.FeedbackResponseRequest;
 import com.coffeeshop.crm.dto.request.FeedbackUpdateRequest;
 import com.coffeeshop.crm.dto.request.FeedbackApprovalRequest;
 import com.coffeeshop.crm.dto.request.PublicFeedbackRequest;
+import com.coffeeshop.crm.dto.request.FeedbackSlaRequest;
 import com.coffeeshop.crm.dto.response.FeedbackResponse;
 import com.coffeeshop.crm.dto.response.FeedbackResponseDto;
 import com.coffeeshop.crm.entity.Customer;
@@ -127,6 +128,31 @@ public class FeedbackController {
     public ResponseEntity<java.util.List<java.util.Map<String, Object>>> managerNotifications(
             @RequestParam(defaultValue = "true") boolean unreadOnly) {
         return ResponseEntity.ok(feedbackService.managerNotifications(unreadOnly));
+    }
+
+    @GetMapping("/sla-settings")
+    @Operation(summary = "Xem thời hạn xử lý chung của phản hồi")
+    public ResponseEntity<java.util.Map<String, Object>> feedbackSlaSettings() {
+        return ResponseEntity.ok(feedbackService.feedbackSlaSettings());
+    }
+
+    @PutMapping("/sla-settings")
+    @Operation(summary = "Cấu hình số giờ tối đa xử lý chung của phản hồi")
+    public ResponseEntity<Void> saveFeedbackSla(@Valid @RequestBody FeedbackSlaRequest request) {
+        feedbackService.saveFeedbackSla(request);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/overdue")
+    @Operation(summary = "Danh sách phản hồi quá hạn xử lý theo SLA")
+    public ResponseEntity<java.util.List<java.util.Map<String, Object>>> overdueFeedbacks() {
+        return ResponseEntity.ok(feedbackService.overdueFeedbacks());
+    }
+
+    @GetMapping("/sla-report")
+    @Operation(summary = "Báo cáo SLA 30 ngày theo nhân viên và loại phản hồi")
+    public ResponseEntity<java.util.List<java.util.Map<String, Object>>> feedbackSlaReport() {
+        return ResponseEntity.ok(feedbackService.feedbackSlaReport());
     }
 
     @PostMapping("/manager-notifications/{id}/read")

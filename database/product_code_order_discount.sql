@@ -19,9 +19,21 @@ WHERE o.id = i.order_id AND c.id = i.coffee_id AND i.list_price IS NULL;
 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS voucher_code     VARCHAR(30);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS voucher_discount NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (voucher_discount >= 0);
-UPDATE orders o
-SET voucher_code = d.code, voucher_discount = LEAST(v.discount_value, o.discount_amount)
-FROM voucher_details d JOIN vouchers v ON v.id = d.voucher_id
-WHERE d.order_id = o.id AND o.voucher_code IS NULL;
+-- Chỉ backfill dữ liệu lịch sử khi database đã có mô hình voucher tách bảng.
+-- Một số database cũ chưa chạy split_voucher_details.sql; các cột trên orders
+-- vẫn cần được thêm để app-core mới đọc được Order, nên bỏ qua riêng bước backfill đó.
+DO $backfill_voucher_order_data$
+BEGIN
+    IF to_regclass('public.voucher_details') IS NOT NULL
+       AND to_regclass('public.vouchers') IS NOT NULL THEN
+        UPDATE orders o
+        SET voucher_code = d.code,
+            voucher_discount = LEAST(v.discount_value, o.discount_amount)
+        FROM voucher_details d
+        JOIN vouchers v ON v.id = d.voucher_id
+        WHERE d.order_id = o.id AND o.voucher_code IS NULL;
+    END IF;
+END;
+$backfill_voucher_order_data$;
 
 COMMIT;

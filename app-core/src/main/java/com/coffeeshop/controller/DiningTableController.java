@@ -4,6 +4,7 @@ import com.coffeeshop.dto.request.DiningTableRequest;
 import com.coffeeshop.dto.response.DiningTableResponse;
 import com.coffeeshop.security.Perm;
 import com.coffeeshop.service.DiningTableService;
+import com.coffeeshop.service.TableStatsService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -18,11 +19,21 @@ import java.util.List;
 public class DiningTableController {
 
     private final DiningTableService tableService;
+    private final TableStatsService statsService;
 
     @GetMapping
     @PreAuthorize(Perm.CAN_READ_TABLES)
     public List<DiningTableResponse> findAll() {
         return tableService.findAll();
+    }
+
+    /** thống kê lượt khách theo bàn trong khoảng ngày: số lượt, thời gian ngồi trung bình, doanh thu / lượt */
+    @GetMapping("/stats")
+    @PreAuthorize(Perm.CAN_READ_TABLES)
+    public TableStatsService.Response stats(
+            @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate from,
+            @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate to) {
+        return statsService.stats(from, to);
     }
 
     @PostMapping

@@ -47,6 +47,13 @@ public class ProductBundle extends AuditableEntity {
     @Column(name = "bundle_price", nullable = false, precision = 12, scale = 2)
     private BigDecimal bundlePrice;
 
+    /** Null means unlimited; enforced atomically when a combo is attached to an order. */
+    @Column(name = "sales_limit")
+    private Integer salesLimit;
+
+    @Column(name = "per_customer_limit")
+    private Integer perCustomerLimit;
+
     @Column(name = "starts_at")
     private LocalDateTime startsAt;
 
@@ -56,6 +63,9 @@ public class ProductBundle extends AuditableEntity {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private ProductBundleStatus status = ProductBundleStatus.DRAFT;
+
+    @Column(name = "status_reason", length = 500)
+    private String statusReason;
 
     @OrderBy("displayOrder ASC, id ASC")
     @OneToMany(mappedBy = "bundle", cascade = CascadeType.ALL)

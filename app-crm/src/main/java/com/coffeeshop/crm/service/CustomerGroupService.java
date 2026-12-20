@@ -71,7 +71,8 @@ public class CustomerGroupService {
         for (Object[] assignment : assignments) {
             Long customerId = ((Number) assignment[0]).longValue();
             String code = (String) assignment[1];
-            memberRepository.softDeleteAllMembershipsForCustomer(customerId);
+            // Chỉ thay nhóm phân loại. Không xóa các nhãn/nhóm sở thích tự tạo của khách.
+            memberRepository.softDeleteClassificationMembershipsForCustomer(customerId);
             CustomerGroupMember member = new CustomerGroupMember();
             member.setCustomerId(customerId);
             member.setGroupId(ids.get(code));
@@ -184,8 +185,6 @@ public class CustomerGroupService {
         List<Customer> matchingCustomers = findMatches(readRules(group));
         memberRepository.softDeleteAutomaticMembers(groupId);
         for (Customer customer : matchingCustomers) {
-            // Bốn nhóm phân loại chiếm mỗi khách một vị trí duy nhất; nhóm tự tạo không được ghi đè chúng.
-            if (memberRepository.existsByCustomerIdAndDelFlagFalseAndIsExcludedFalse(customer.getId())) continue;
             if (!memberRepository.existsByGroupIdAndCustomerIdAndDelFlagFalse(groupId, customer.getId())) {
                 CustomerGroupMember member = new CustomerGroupMember();
                 member.setGroupId(groupId);
@@ -206,10 +205,6 @@ public class CustomerGroupService {
         if (group.getClassificationCode() != null) throw new IllegalArgumentException("Nhóm phân loại được hệ thống tự cập nhật");
         Customer customer = customerRepository.findById(customerId)
                 .orElseThrow(() -> new CrmNotFoundException("Không tìm thấy khách hàng ID " + customerId));
-        if (memberRepository.existsByCustomerIdAndDelFlagFalseAndIsExcludedFalse(customerId)
-                && !memberRepository.existsByGroupIdAndCustomerIdAndDelFlagFalse(groupId, customerId)) {
-            throw new IllegalArgumentException("Mỗi khách hàng chỉ được thuộc một nhóm tại một thời điểm");
-        }
         return memberRepository.findByGroupIdAndCustomerIdAndDelFlagFalse(groupId, customerId)
                 .map(existing -> {
                     existing.setIsManual(true);
@@ -264,7 +259,8 @@ public class CustomerGroupService {
 
     private List<Customer> findMatches(CriteriaRuleDTO rule) {
         List<Long> ids = analyticsRepository.matchingCustomerIds(rule.getMinSpend(), rule.getMaxSpend(),
-                rule.getMinOrders(), rule.getInactiveDays(), rule.getFavoriteCategoryId(), rule.getFavoriteCoffeeId());
+                rule.getMinOrders(), rule.getInactiveDays(), rule.getFavoriteCategoryId(), rule.getFavoriteCoffeeId(),
+                rule.getPurchasedCoffeeId());
         if (ids.isEmpty()) return List.of();
         return customerRepository.findAllById(ids);
     }
@@ -283,7 +279,7 @@ public class CustomerGroupService {
             if (rules == null) throw new IllegalArgumentException("Nhóm AUTOMATIC cần có ít nhất một tiêu chí");
             if (rules.getMinSpend() == null && rules.getMaxSpend() == null && rules.getMinOrders() == null &&
                     rules.getInactiveDays() == null && rules.getFavoriteCategoryId() == null &&
-                    rules.getFavoriteCoffeeId() == null) {
+                    rules.getFavoriteCoffeeId() == null && rules.getPurchasedCoffeeId() == null) {
                 throw new IllegalArgumentException("Nhóm AUTOMATIC cần có ít nhất một tiêu chí");
             }
             if (rules.getMinSpend() != null && rules.getMaxSpend() != null && rules.getMinSpend().compareTo(rules.getMaxSpend()) > 0) {
@@ -294,7 +290,8 @@ public class CustomerGroupService {
                     rules.getMinOrders() != null && rules.getMinOrders() < 1 ||
                     rules.getInactiveDays() != null && rules.getInactiveDays() < 1 ||
                     rules.getFavoriteCategoryId() != null && rules.getFavoriteCategoryId() < 1 ||
-                    rules.getFavoriteCoffeeId() != null && rules.getFavoriteCoffeeId() < 1) {
+                    rules.getFavoriteCoffeeId() != null && rules.getFavoriteCoffeeId() < 1 ||
+                    rules.getPurchasedCoffeeId() != null && rules.getPurchasedCoffeeId() < 1) {
                 throw new IllegalArgumentException("Min/max spend phải không âm; số đơn, số ngày chưa mua và ID phải lớn hơn 0");
             }
         } else if (rules != null) {

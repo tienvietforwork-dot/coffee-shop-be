@@ -10,9 +10,12 @@ import java.util.List;
 import java.util.Map;
 
 public record ProductBundleResponse(Long id, String name, String description, Long imageId, String imageUrl, BigDecimal bundlePrice,
-                                    BigDecimal standalonePrice, BigDecimal savingAmount,
+                                    BigDecimal standalonePrice, BigDecimal savingAmount, Integer salesLimit, Integer perCustomerLimit,
+                                    int soldQuantity, Integer remainingQuantity, boolean salesLimitReached,
                                     LocalDateTime startsAt, LocalDateTime endsAt, ProductBundleStatus status,
-                                    boolean availableNow, List<ProductBundleItemResponse> items) {
+                                    String statusReason,
+                                    boolean scheduleConfigured, boolean schedulePublished, boolean availableNow,
+                                    List<ProductBundleItemResponse> items) {
 
     public static ProductBundleResponse from(ProductBundle bundle, LocalDateTime now) {
         List<ProductBundleItemResponse> items = bundle.getItems().stream()
@@ -34,8 +37,9 @@ public record ProductBundleResponse(Long id, String name, String description, Lo
                 .reduce(BigDecimal.ZERO, BigDecimal::add));
         BigDecimal savingAmount = standalonePrice.subtract(bundle.getBundlePrice());
         return new ProductBundleResponse(bundle.getId(), bundle.getName(), bundle.getDescription(),
-                bundle.getImageId(), bundle.imageSrc(), bundle.getBundlePrice(), standalonePrice, savingAmount,
+                bundle.getImageId(), bundle.imageSrc(), bundle.getBundlePrice(), standalonePrice, savingAmount, bundle.getSalesLimit(), bundle.getPerCustomerLimit(),
+                0, bundle.getSalesLimit(), false,
                 bundle.getStartsAt(), bundle.getEndsAt(),
-                bundle.getStatus(), bundle.isAvailableNow(now), items);
+                bundle.getStatus(), bundle.getStatusReason(), false, false, bundle.isAvailableNow(now), items);
     }
 }

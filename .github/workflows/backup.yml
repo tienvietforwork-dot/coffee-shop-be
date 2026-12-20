@@ -2,8 +2,8 @@ name: Backup Neon database
 
 on:
   schedule:
-    # Every Sunday at 00:00 UTC (~07:00 Vietnam time)
-    - cron: '0 0 * * 0'
+    # Every day at 17:00 UTC = 00:00 Vietnam time (GitHub may start it a few minutes late)
+    - cron: '0 17 * * *'
   workflow_dispatch: {} # allows manually clicking "Run workflow" any time
 
 permissions:
@@ -24,15 +24,24 @@ jobs:
         # postgresql-client package on ubuntu-latest, and pg_dump refuses to
         # talk to a server newer than itself. Run pg_dump from the official
         # postgres:18 image instead so the client version always matches.
+        # Compressed with gzip; restore with: gunzip -c backup-XXX.sql.gz | psql "$DATABASE_URL"
         run: |
+          set -o pipefail
           mkdir -p backups
           STAMP=$(date -u +'%Y%m%d-%H%M%S')
           docker run --rm postgres:18-alpine \
             pg_dump "${NEON_DATABASE_URL}" --no-owner --no-privileges \
-            > "backups/backup-${STAMP}.sql"
-          echo "BACKUP_FILE=backups/backup-${STAMP}.sql" >> "$GITHUB_ENV"
+            | gzip -9 > "backups/backup-${STAMP}.sql.gz"
+          echo "BACKUP_FILE=backups/backup-${STAMP}.sql.gz" >> "$GITHUB_ENV"
         env:
           NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+
+      - name: Keep only the 14 newest backups
+        # File names start with a UTC timestamp, so a plain sort is oldest-first.
+        # Covers both the old uncompressed .sql files and the new .sql.gz files.
+        run: |
+          ls backups/backup-*.sql backups/backup-*.sql.gz 2>/dev/null \
+            | sort | head -n -14 | xargs -r git rm -q --
 
       - name: Commit and push the backup
         run: |
