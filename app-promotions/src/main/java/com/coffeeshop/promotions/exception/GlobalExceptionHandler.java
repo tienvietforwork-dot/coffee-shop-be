@@ -1,61 +1,32 @@
 package com.coffeeshop.promotions.exception;
 
-import java.time.Instant;
-import java.util.Map;
-import java.util.stream.Collectors;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.server.ResponseStatusException;
 
-/**
- * Returns {timestamp, status, error, message} so the admin UI can show why a request was refused
- * (the FE reads {@code data.message}); without this Spring hides the reason behind a bare 500.
- */
+import java.time.LocalDateTime;
+import java.util.Map;
+
 @RestControllerAdvice
 public class GlobalExceptionHandler {
-    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-    @ExceptionHandler(ResponseStatusException.class)
-    public ResponseEntity<Map<String, Object>> status(ResponseStatusException e) {
-        return body(e.getStatusCode(), e.getReason());
+    @ExceptionHandler(ResourceNotFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleNotFound(ResourceNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, ex.getMessage());
     }
 
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, Object>> invalid(MethodArgumentNotValidException e) {
-        String message = e.getBindingResult().getFieldErrors().stream()
-                .map(f -> f.getDefaultMessage())
-                .collect(Collectors.joining("; "));
-        return body(HttpStatus.BAD_REQUEST, message);
+    @ExceptionHandler(BadRequestException.class)
+    public ResponseEntity<Map<String, Object>> handleBadRequest(BadRequestException ex) {
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage());
     }
 
-    /** Business rules in the services are thrown as IllegalArgumentException / RuntimeException with a Vietnamese message. */
-    @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
-    public ResponseEntity<Map<String, Object>> badRequest(RuntimeException e) {
-        return body(HttpStatus.BAD_REQUEST, e.getMessage());
-    }
-
-    @ExceptionHandler(RuntimeException.class)
-    public ResponseEntity<Map<String, Object>> rule(RuntimeException e) {
-        if (e.getClass() != RuntimeException.class) {
-            log.error("Unexpected error", e);
-            return body(HttpStatus.INTERNAL_SERVER_ERROR, "Có lỗi xảy ra, vui lòng thử lại");
-        }
-        return body(HttpStatus.BAD_REQUEST, e.getMessage());
-    }
-
-    private static ResponseEntity<Map<String, Object>> body(HttpStatusCode status, String message) {
-        HttpStatus s = HttpStatus.resolve(status.value());
+    private ResponseEntity<Map<String, Object>> build(HttpStatus status, String message) {
         return ResponseEntity.status(status).body(Map.of(
-                "timestamp", Instant.now().toString(),
+                "timestamp", LocalDateTime.now(),
                 "status", status.value(),
-                "error", s != null ? s.getReasonPhrase() : "",
-                "message", message != null ? message : ""));
+                "error", message
+        ));
     }
 }
