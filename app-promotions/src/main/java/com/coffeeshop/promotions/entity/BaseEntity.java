@@ -6,7 +6,6 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import lombok.Getter;
 import lombok.Setter;
-import org.springframework.cglib.core.Local;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -36,24 +35,30 @@ public class BaseEntity {
     @Column(name = "del_flag", nullable = false)
     private boolean delFlag;
 
-
     @PrePersist
-    protected void onCreate(){
+    protected void onCreateAudit() {
         LocalDateTime now = LocalDateTime.now();
-        if (createBy == null || createBy.isBlank() || "system".equals(createBy)) createBy = getActor();
-        if (createAt == null) createAt = now;
+        if (this.createBy == null || this.createBy.isBlank()) {
+            this.createBy = getActor();
+        }
+        if (this.createAt == null) {
+            this.createAt = now;
+        }
+        if (this.updateAt == null) {
+            this.updateAt = this.createAt;
+        }
     }
 
     @PreUpdate
-    protected void onUpdate(){
+    protected void onUpdate() {
         LocalDateTime now = LocalDateTime.now();
         this.updateBy = getActor();
         this.updateAt = now;
     }
 
-    private String getActor(){
+    private String getActor() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated() || authentication instanceof AnonymousAuthenticationToken){
+        if (authentication == null || !authentication.isAuthenticated() || authentication instanceof AnonymousAuthenticationToken) {
             return "system";
         }
 

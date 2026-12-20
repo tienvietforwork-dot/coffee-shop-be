@@ -705,9 +705,12 @@ CREATE TABLE voucher_details (
     customer_id     BIGINT        REFERENCES customers (id),   -- null = voucher dùng chung
     order_id        BIGINT        REFERENCES orders (id),      -- đơn đã dùng voucher
     incident_id     BIGINT        REFERENCES incidents (id),   -- voucher đền bù sự cố
-    status          VARCHAR(20)   NOT NULL DEFAULT 'ISSUED' CHECK (status IN ('ISSUED', 'USED', 'EXPIRED', 'REVOKED')),
+    status          VARCHAR(20)   NOT NULL DEFAULT 'ISSUED' CHECK (status IN ('UNISSUED', 'ISSUED', 'USED', 'EXPIRED', 'REVOKED', 'ENDED')),
     issued_at       TIMESTAMP     NOT NULL DEFAULT now(),
     expires_at      TIMESTAMP,
+    voucher_source_type VARCHAR(20) NOT NULL DEFAULT 'COMPENSATION',
+    gifted_by       BIGINT,
+    voucher_template_id BIGINT,
     created_by VARCHAR(50)  NOT NULL DEFAULT 'system',
     created_at TIMESTAMP    NOT NULL DEFAULT now(),
     updated_by VARCHAR(50),

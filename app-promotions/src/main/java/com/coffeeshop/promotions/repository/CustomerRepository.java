@@ -26,4 +26,25 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM Customer c WHERE c.id = :id")
     Optional<Customer> findByIdForUpdate(@Param("id") Long id);
+
+
+    @Query(value = """
+            SELECT *
+            FROM customers
+            WHERE user_id = :userId
+              AND COALESCE(del_flag, false) = false
+            LIMIT 1
+            """, nativeQuery = true)
+    Optional<Customer> findByUserIdNative(@Param("userId") Long userId);
+
+    @Query(value = """
+            SELECT *
+            FROM customers
+            WHERE phone = :phone
+              AND COALESCE(del_flag, false) = false
+            LIMIT 1
+            """, nativeQuery = true)
+    Optional<Customer> findByPhoneNative(@Param("phone") String phone);
+
+
 }

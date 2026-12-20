@@ -13,6 +13,7 @@ Cổng vào duy nhất cho frontend — gộp 4 backend độc lập (`app-core`
 | `/api/stats/...` | `app-stats` (tương tự) |
 | `/api/promotions/...` | `app-promotions` (giữ nguyên đường dẫn `/api/promotions/...`) |
 | `/api/vouchers/...` | `app-promotions` (giữ nguyên đường dẫn `/api/vouchers/...`) |
+| `/api/voucher/...` | `app-promotions` (giữ nguyên đường dẫn `/api/voucher/...`) |
 | `/ws` | `app-core` (WebSocket, giữ nguyên) |
 | Mọi thứ khác (`/api/auth`, `/api/products`, `/api/materials`, `/api/orders`...) | `app-core` (giữ nguyên, không đổi gì cả — đây là các API đã có sẵn từ trước) |
 

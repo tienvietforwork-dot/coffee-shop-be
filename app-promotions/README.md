@@ -18,6 +18,15 @@ JWT da duoc phat hanh boi `app-core` (module chinh, so huu Auth/Users). Vi vay:
 - Database: dung chung mot Neon Postgres voi `app-core`, nhung moi module tu
   quan ly bang cua minh. `ddl-auto: none` -- schema duoc tao thu cong qua DBeaver,
   khong dung Hibernate auto-generate hay migration tool nao.
+- Neu database da co bang `voucher_details`, chay migration moi nhat
+  `database/migrations/20261217_voucher_detail_ended_status.sql` qua DBeaver;
+  migration nay chap nhan ca `UNISSUED` va `ENDED`. App khong tu cap nhat CHECK
+  constraint khi khoi dong.
+- Chay them `database/migrations/20261217_voucher_pause_auto_issue_resume.sql`
+  de luu cau hinh tu phat truoc khi tam dung voucher.
+- Neu database van loi CHECK khi tam dung voucher, chay
+  `database/migrations/20261217_voucher_paused_status.sql` de chap nhan trang thai
+  `PAUSED`.
 
 ## Chay local
 

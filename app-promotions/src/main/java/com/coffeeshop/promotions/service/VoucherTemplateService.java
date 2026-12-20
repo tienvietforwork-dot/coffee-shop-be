@@ -12,7 +12,7 @@ import com.coffeeshop.promotions.entity.VoucherTemplates;
 import com.coffeeshop.promotions.entity.enums.VoucherTemplateCustomerType;
 import com.coffeeshop.promotions.entity.enums.VoucherTemplateOrderType;
 import com.coffeeshop.promotions.entity.enums.VoucherStatus;
-import com.coffeeshop.promotions.entity.enums.VoucherTypeStatus;
+import com.coffeeshop.promotions.entity.enums.VoucherSourceType;
 import com.coffeeshop.promotions.entity.enums.VoucherTemplatesStatus;
 import com.coffeeshop.promotions.repository.CustomerGroupMemberRepository;
 import com.coffeeshop.promotions.repository.CustomerGroupRepository;
@@ -239,8 +239,9 @@ public class VoucherTemplateService {
         Voucher voucher = voucherRepository.findByIdForUpdate(template.getVoucher().getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy voucher"));
 
-        if (voucher.getQuantity() != null && voucher.getMaxQuantity() != null
-                && voucher.getQuantity() >= voucher.getMaxQuantity()) {
+        if (voucher.getMaxQuantity() != null
+                && voucherDetailRepository.countTakenSlots(voucher.getId(), LocalDateTime.now())
+                >= voucher.getMaxQuantity()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Voucher đã hết");
         }
 
@@ -269,6 +270,7 @@ public class VoucherTemplateService {
                 .customer(customer)
                 .code(getRandomCode())
                 .status(VoucherStatus.ISSUED)
+                .voucherSourceType(VoucherSourceType.REDEEMED)
                 .issuedAt(now)
                 .expiresAt(now.plusDays(voucher.getValidDays() == null ? 30 : voucher.getValidDays()))
                 .build();
