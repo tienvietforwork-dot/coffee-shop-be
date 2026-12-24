@@ -653,25 +653,13 @@
                 return;
             }
 
-<<<<<<< Updated upstream
-        Voucher cloneVoucher = Voucher.builder()
-                .name(cloneName)
-                .discountType(voucher.getDiscountType())
-                .discountValue(voucher.getDiscountValue())
-                .minOrderValue(voucher.getMinOrderValue())
-                .voucherScope(voucher.getVoucherScope())
-                .quantity(0)
-                .maxQuantity(voucher.getMaxQuantity())
-                .validDays(voucher.getValidDays())
-                .status(VoucherTypeStatus.DRAFT)
-                .build();
-=======
+
             List<Long> customerIds = customerGroupMemberRepository
                     .findEligibleCustomerIdsByGroupId(voucher.getCustomerGroup().getId());
             if (customerIds.isEmpty()) {
                 return;
             }
->>>>>>> Stashed changes
+
 
             Long customerId = nextCustomerId(customerIds, voucher.getAutoIssueLastCustomerId());
             Customer customer = customerRepository.findById(customerId)

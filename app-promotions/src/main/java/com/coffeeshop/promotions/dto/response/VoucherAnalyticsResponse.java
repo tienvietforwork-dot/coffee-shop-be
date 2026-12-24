@@ -34,6 +34,9 @@ public class VoucherAnalyticsResponse {
         private BigDecimal grossRevenueWithoutVoucher;
         private BigDecimal discountCost;
         private BigDecimal netRevenueWithVoucher;
+        private long bundleSoldCount;
+        private BigDecimal bundleRevenue;
+        private BigDecimal totalRevenue;
         private BigDecimal avgOrderValueWithVoucher;
         private BigDecimal avgOrderValueWithoutVoucher;
         private double aovLiftPct;
@@ -74,6 +77,8 @@ public class VoucherAnalyticsResponse {
         private double conversionRatePct;
         private BigDecimal discountCost;
         private BigDecimal netRevenue;
+        private BigDecimal bundleRevenue;
+        private BigDecimal totalRevenue;
     }
 
     @Data
