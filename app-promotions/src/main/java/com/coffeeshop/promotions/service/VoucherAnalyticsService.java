@@ -83,10 +83,12 @@ public class VoucherAnalyticsService {
         Map<Long, DetailAgg> detailByVoucher = loadDetailAgg(voucherIds, startDt, endDt);
         Map<Long, OrderAgg> orderByVoucher = loadOrderAggByVoucher(voucherIds, startDt, endDt);
         OrderAgg withoutVoucherOrders = loadOrdersWithoutVoucher(startDt, endDt);
+        BundleAgg bundleAgg = loadBundleRevenue(startDt, endDt);
 
         Map<LocalDate, TimeSeriesAcc> seriesMap = initSeriesMap(start, end);
         mergeSeriesDetails(seriesMap, voucherIds, startDt, endDt);
         mergeSeriesOrders(seriesMap, voucherIds, startDt, endDt);
+        mergeSeriesBundles(seriesMap, startDt, endDt);
 
         Map<Long, Map<LocalDate, TimeSeriesAcc>> perVoucherSeries = initPerVoucherSeries(voucherIds, start, end);
         mergePerVoucherSeriesDetails(perVoucherSeries, voucherIds, startDt, endDt);
@@ -123,7 +125,8 @@ public class VoucherAnalyticsService {
             estimatedExposure = estimatedExposure.add(maxExp);
 
             List<VoucherAnalyticsResponse.TimeSeriesPoint> dailySeries = buildTimeSeriesPoints(
-                    perVoucherSeries.getOrDefault(v.getId(), Map.of())
+                    perVoucherSeries.getOrDefault(v.getId(), Map.of()),
+                    false
             );
 
             rows.add(VoucherAnalyticsResponse.CampaignRow.builder()
@@ -152,11 +155,17 @@ public class VoucherAnalyticsService {
         ).reversed());
 
         BigDecimal netWithVoucher = grossWithVoucher.subtract(discountCost);
-        BigDecimal aovWith = totalOrdersWithVoucher > 0
+        BigDecimal grossWithoutVoucher = withoutVoucherOrders.grossRevenue != null
+                ? withoutVoucherOrders.grossRevenue
+                : BigDecimal.ZERO;
+        BigDecimal bundleRevenue = bundleAgg.revenue != null ? bundleAgg.revenue : BigDecimal.ZERO;
+        BigDecimal totalRevenue = netWithVoucher.add(bundleRevenue);
+
+        BigDecimal aovWith = totalOrdersWithVoucher > 0 
                 ? grossWithVoucher.divide(BigDecimal.valueOf(totalOrdersWithVoucher), MathContext.DECIMAL64)
                 : BigDecimal.ZERO;
         BigDecimal aovWithout = withoutVoucherOrders.orderCount > 0
-                ? withoutVoucherOrders.grossRevenue.divide(BigDecimal.valueOf(withoutVoucherOrders.orderCount), MathContext.DECIMAL64)
+                ? grossWithoutVoucher.divide(BigDecimal.valueOf(withoutVoucherOrders.orderCount), MathContext.DECIMAL64)
                 : BigDecimal.ZERO;
 
         double aovLiftPct = aovWithout.compareTo(BigDecimal.ZERO) > 0
@@ -171,9 +180,12 @@ public class VoucherAnalyticsService {
                 .redeemedCount(totalRedeemed)
                 .conversionRatePct(pct(totalRedeemed, totalIssued))
                 .ordersWithoutVoucher(withoutVoucherOrders.orderCount)
-                .grossRevenueWithoutVoucher(withoutVoucherOrders.grossRevenue)
+                .grossRevenueWithoutVoucher(grossWithoutVoucher)
                 .discountCost(discountCost)
                 .netRevenueWithVoucher(netWithVoucher)
+                .bundleSoldCount(bundleAgg.soldCount)
+                .bundleRevenue(bundleRevenue)
+                .totalRevenue(totalRevenue)
                 .avgOrderValueWithVoucher(aovWith)
                 .avgOrderValueWithoutVoucher(aovWithout)
                 .aovLiftPct(aovLiftPct)
@@ -183,7 +195,7 @@ public class VoucherAnalyticsService {
         return VoucherAnalyticsResponse.builder()
                 .summary(summary)
                 .campaigns(rows)
-                .timeSeries(buildTimeSeriesPoints(seriesMap))
+                .timeSeries(buildTimeSeriesPoints(seriesMap, true))
                 .build();
     }
 
@@ -300,6 +312,8 @@ public class VoucherAnalyticsService {
                 .line("Phát / Dùng: " + s.getIssuedCount() + " / " + s.getRedeemedCount()
                         + " | Tỷ lệ: " + String.format("%.1f%%", s.getConversionRatePct())
                         + " | Doanh thu thuần: " + formatVnMoney(s.getNetRevenueWithVoucher())
+                        + " | Doanh thu gói: " + formatVnMoney(s.getBundleRevenue())
+                        + " | Tổng doanh thu: " + formatVnMoney(s.getTotalRevenue())
                         + " | Chi phí giảm: " + formatVnMoney(s.getDiscountCost()))
                 .header(
                         "Mã voucher",
@@ -359,6 +373,8 @@ public class VoucherAnalyticsService {
                 new String[]{"Đã phát / Đã dùng", s.getIssuedCount() + " / " + s.getRedeemedCount()},
                 new String[]{"Tỷ lệ sử dụng", String.format("%.1f%%", s.getConversionRatePct())},
                 new String[]{"Doanh thu thuần Voucher", formatVnMoney(s.getNetRevenueWithVoucher())},
+                new String[]{"Doanh thu gói voucher (" + s.getBundleSoldCount() + " gói)", formatVnMoney(s.getBundleRevenue())},
+                new String[]{"Tổng doanh thu", formatVnMoney(s.getTotalRevenue())},
                 new String[]{"Chi phí giảm voucher", formatVnMoney(s.getDiscountCost())},
                 new String[]{"AOV có voucher", formatVnMoney(s.getAvgOrderValueWithVoucher())},
                 new String[]{"AOV không voucher", formatVnMoney(s.getAvgOrderValueWithoutVoucher())},
@@ -427,18 +443,25 @@ public class VoucherAnalyticsService {
         return new LocalDate[]{start, end};
     }
 
-    private List<VoucherAnalyticsResponse.TimeSeriesPoint> buildTimeSeriesPoints(Map<LocalDate, TimeSeriesAcc> seriesMap) {
+    private List<VoucherAnalyticsResponse.TimeSeriesPoint> buildTimeSeriesPoints(
+            Map<LocalDate, TimeSeriesAcc> seriesMap,
+            boolean includeBundleInTotal
+    ) {
         return seriesMap.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey())
                 .map(e -> {
                     TimeSeriesAcc acc = e.getValue();
+                    BigDecimal net = acc.gross.subtract(acc.discount);
+                    BigDecimal bundle = includeBundleInTotal ? acc.bundleRevenue : BigDecimal.ZERO;
                     return VoucherAnalyticsResponse.TimeSeriesPoint.builder()
                             .date(e.getKey())
                             .issuedCount(acc.issued)
                             .redeemedCount(acc.redeemed)
                             .conversionRatePct(pct(acc.redeemed, acc.issued))
                             .discountCost(acc.discount)
-                            .netRevenue(acc.gross.subtract(acc.discount))
+                            .netRevenue(net)
+                            .bundleRevenue(bundle)
+                            .totalRevenue(net.add(bundle))
                             .build();
                 })
                 .toList();
@@ -454,6 +477,44 @@ public class VoucherAnalyticsService {
         return cap.multiply(v.getDiscountValue())
                 .divide(BigDecimal.valueOf(100), MathContext.DECIMAL64)
                 .multiply(qty);
+    }
+
+    private BundleAgg loadBundleRevenue(LocalDateTime from, LocalDateTime to) {
+        Query q = entityManager.createNativeQuery("""
+                SELECT COALESCE(SUM(COALESCE(vb.quantity, 0)), 0) AS sold_cnt,
+                       COALESCE(SUM(COALESCE(vb.price, 0) * COALESCE(vb.quantity, 0)), 0) AS bundle_rev
+                FROM voucher_bundles vb
+                WHERE COALESCE(vb.del_flag, false) = false
+                  AND vb.status IN ('ACTIVE', 'PAUSED', 'ENDED')
+                  AND vb.updated_at BETWEEN :fromDt AND :toDt
+                """);
+        q.setParameter("fromDt", from);
+        q.setParameter("toDt", to);
+        Object[] r = (Object[]) q.getSingleResult();
+        return new BundleAgg(((Number) r[0]).longValue(), toBigDecimal(r[1]));
+    }
+
+    private void mergeSeriesBundles(Map<LocalDate, TimeSeriesAcc> map, LocalDateTime from, LocalDateTime to) {
+        Query q = entityManager.createNativeQuery("""
+                SELECT DATE(vb.updated_at) AS d,
+                       COALESCE(SUM(COALESCE(vb.price, 0) * COALESCE(vb.quantity, 0)), 0) AS bundle_rev
+                FROM voucher_bundles vb
+                WHERE COALESCE(vb.del_flag, false) = false
+                  AND vb.status IN ('ACTIVE', 'PAUSED', 'ENDED')
+                  AND vb.updated_at BETWEEN :fromDt AND :toDt
+                GROUP BY DATE(vb.updated_at)
+                """);
+        q.setParameter("fromDt", from);
+        q.setParameter("toDt", to);
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = q.getResultList();
+        for (Object[] r : rows) {
+            LocalDate d = toLocalDate(r[0]);
+            TimeSeriesAcc acc = map.get(d);
+            if (acc != null) {
+                acc.bundleRevenue = acc.bundleRevenue.add(toBigDecimal(r[1]));
+            }
+        }
     }
 
     private Map<Long, DetailAgg> loadDetailAgg(List<Long> voucherIds, LocalDateTime from, LocalDateTime to) {
@@ -709,6 +770,17 @@ public class VoucherAnalyticsService {
         return LocalDate.parse(val.toString());
     }
 
+    private static final class BundleAgg {
+        static final BundleAgg EMPTY = new BundleAgg(0L, BigDecimal.ZERO);
+        final long soldCount;
+        final BigDecimal revenue;
+
+        BundleAgg(long soldCount, BigDecimal revenue) {
+            this.soldCount = soldCount;
+            this.revenue = revenue;
+        }
+    }
+
     private static final class DetailAgg {
         static final DetailAgg EMPTY = new DetailAgg(0, 0);
         final long issuedCount;
@@ -739,5 +811,6 @@ public class VoucherAnalyticsService {
         long orders;
         BigDecimal gross = BigDecimal.ZERO;
         BigDecimal discount = BigDecimal.ZERO;
+        BigDecimal bundleRevenue = BigDecimal.ZERO;
     }
 }
