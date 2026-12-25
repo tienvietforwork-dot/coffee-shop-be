@@ -1034,7 +1034,7 @@ CREATE TABLE IF NOT EXISTS notification_messages (
     template_code VARCHAR(30)  NOT NULL,
     phone         VARCHAR(15)  NOT NULL,                        -- 84xxxxxxxxx
     status        VARCHAR(15)  NOT NULL CHECK (status IN ('PENDING', 'SENT', 'DELIVERED', 'FAILED')),
-    channel       VARCHAR(5),                                   -- ZNS / SMS
+    channel       VARCHAR(5),                                   -- ZALO (bot) / ZNS / SMS
     request_id    VARCHAR(48)  NOT NULL UNIQUE,                 -- mã đơn + sự kiện: mỗi sự kiện gửi 1 lần
     params        TEXT,
     content       VARCHAR(320),
@@ -1045,6 +1045,17 @@ CREATE TABLE IF NOT EXISTS notification_messages (
     created_at    TIMESTAMP    NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_notification_messages_created ON notification_messages (created_at);
+
+-- Khách nối Zalo với số điện thoại đặt đơn (Zalo Bot)
+CREATE TABLE IF NOT EXISTS zalo_bot_links (
+    id              BIGSERIAL PRIMARY KEY,
+    phone           VARCHAR(15) NOT NULL UNIQUE,                -- 84xxxxxxxxx
+    chat_id         VARCHAR(64),                                -- null = chưa nối
+    code            VARCHAR(6)  UNIQUE,                         -- mã khách nhắn cho bot, dùng một lần
+    code_expires_at TIMESTAMP,
+    linked_at       TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_zalo_bot_links_chat ON zalo_bot_links (chat_id);
 
 
 -- Giao hàng (quán tự giao): cửa hàng, miễn phí từ, đơn tối thiểu — phí theo khu vực ở cuối file (delivery_areas.sql)

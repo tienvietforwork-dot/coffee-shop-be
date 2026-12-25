@@ -103,6 +103,11 @@ app:
       username: ${SMSGATE_USERNAME:}
       password: ${SMSGATE_PASSWORD:}
       sim-number: ${SMSGATE_SIM:}
+    # Zalo thật qua Zalo Bot (tạo bằng Zalo cá nhân, không cần duyệt): khách quét QR ở trang theo dõi đơn để nối
+    zalobot:
+      token: ${ZALO_BOT_TOKEN:}
+      link: ${ZALO_BOT_LINK:}
+      callback-base: ${ZALO_BOT_CALLBACK_BASE:${RENDER_EXTERNAL_URL:}}
     # Zalo ZNS + SMS brandname, cần đăng ký và được duyệt trước
     esms:
       mode: ${ESMS_MODE:simulated}

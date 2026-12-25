@@ -3,6 +3,7 @@ package com.coffeeshop.service;
 import com.coffeeshop.entity.NotificationMessage;
 import com.coffeeshop.entity.NotificationTemplate;
 import com.coffeeshop.entity.Order;
+import com.coffeeshop.entity.ZaloBotLink;
 import com.coffeeshop.entity.enums.OrderChannel;
 import com.coffeeshop.entity.enums.OrderStatus;
 import com.coffeeshop.entity.enums.OrderType;
@@ -12,8 +13,10 @@ import com.coffeeshop.integration.SendResult;
 import com.coffeeshop.integration.email.EmailGateway;
 import com.coffeeshop.integration.esms.EsmsGateway;
 import com.coffeeshop.integration.smsgate.SmsGateGateway;
+import com.coffeeshop.integration.zalobot.ZaloBotGateway;
 import com.coffeeshop.repository.NotificationMessageRepository;
 import com.coffeeshop.repository.NotificationTemplateRepository;
+import com.coffeeshop.repository.ZaloBotLinkRepository;
 import com.coffeeshop.security.CurrentUser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,6 +41,7 @@ import java.util.Map;
  * Thông báo đơn hàng cho khách qua Zalo ZNS / SMS brandname (tin chăm sóc khách hàng, không quảng cáo): xác nhận đơn,
  * đồ uống sẵn sàng (mang về), đang giao, hoàn tất, hủy. Only QR / online orders with a phone; counter customers are there.
  * Messages are queued with the order and sent by a job (retries, ZNS → SMS fallback); each event goes once.
+ * Khách đã nối Zalo Bot (ZaloBotService) thì nhận qua bot trước, không được mới tới ZNS / SMS.
  * SMS thật đi qua SIM trên điện thoại Android (SmsGateGateway) nếu đã cấu hình, không thì brandname của eSMS; ZNS qua eSMS.
  */
 @Slf4j
@@ -49,6 +53,8 @@ public class CustomerNotificationService {
     private static final String EMAIL = "EMAIL";
     private static final String ZNS = "ZNS";
     private static final String SMS = "SMS";
+    /** Zalo Bot */
+    private static final String ZALO = "ZALO";
     private static final String TEST = "TEST";
     /** provider_ref của lần gửi chưa rõ kết quả: giữ mã yêu cầu để lần sau gửi lại đúng mã đó */
     private static final String UNSURE = "REQ:";
@@ -58,6 +64,8 @@ public class CustomerNotificationService {
     private final EsmsGateway esms;
     private final SmsGateGateway smsGate;
     private final EmailGateway emailGateway;
+    private final ZaloBotGateway zaloBot;
+    private final ZaloBotLinkRepository zaloLinks;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
 
@@ -139,20 +147,34 @@ public class CustomerNotificationService {
 
     /** không có kênh thật nào cho tin này */
     private boolean simulated(NotificationMessage m) {
-        return m.getEmail() != null ? emailGateway.props().simulated() : !esms.znsLive() && !smsLive();
+        return m.getEmail() != null ? emailGateway.props().simulated() : !esms.znsLive() && !smsLive() && zaloLink(m) == null;
+    }
+
+    /** Zalo khách đã nối với số này; null: chưa nối hoặc chưa cấu hình bot */
+    private ZaloBotLink zaloLink(NotificationMessage m) {
+        return zaloBot.live() ? zaloLinks.findByPhone(m.getPhone()).filter(l -> l.getChatId() != null).orElse(null) : null;
     }
 
     private boolean smsLive() {
         return smsGate.live() || esms.smsLive();
     }
 
-    /** Zalo trước (mẫu có ID ZNS), không được thì SMS */
+    /** Zalo Bot (khách đã nối), rồi ZNS (mẫu có ID), không được thì SMS */
     private boolean sendPhone(NotificationMessage m, NotificationTemplate t) {
         boolean hasZns = t.getZnsTemplateId() != null && !t.getZnsTemplateId().isBlank();
         boolean zns = hasZns && !SMS.equals(m.getChannel());
         String id = requestId(m);
         m.setAttempts(m.getAttempts() + 1);
         if (simulated(m)) return record(m, zns ? ZNS : SMS, SendResult.ok("SIM-" + m.getRequestId()), id);
+        ZaloBotLink link = SMS.equals(m.getChannel()) ? null : zaloLink(m);
+        if (link != null) {
+            String text = fill(t.getSmsContent(), read(m.getParams()));
+            ZaloBotGateway.Sent s = zaloBot.send(link.getChatId(), text);
+            if (s.gone()) zaloLinks.delete(link);
+            if (s.result().accepted()) m.setContent(cut(text, 1000));
+            // không còn kênh nào khác thì giữ lỗi của Zalo Bot
+            if (s.result().accepted() || s.result().unknown() || (!esms.znsLive() && !smsLive())) return record(m, ZALO, s.result(), id);
+        }
         if (zns) {
             SendResult r = esms.znsLive() ? esms.sendZns(m.getPhone(), t.getZnsTemplateId(), read(m.getParams()), id)
                     : SendResult.rejected("Chưa cấu hình eSMS để gửi Zalo");
@@ -238,11 +260,11 @@ public class CustomerNotificationService {
     }
 
     /** kênh nào gửi thật, kênh nào đang mô phỏng (không trả khóa) */
-    public record Channels(boolean smsLive, String smsProvider, boolean znsLive, boolean emailLive) {
+    public record Channels(boolean smsLive, String smsProvider, boolean znsLive, boolean emailLive, boolean zaloBotLive) {
     }
 
     public Channels channels() {
-        return new Channels(smsLive(), smsGate.live() ? "ANDROID" : esms.smsLive() ? "ESMS" : null, esms.znsLive(), !emailGateway.props().simulated());
+        return new Channels(smsLive(), smsGate.live() ? "ANDROID" : esms.smsLive() ? "ESMS" : null, esms.znsLive(), !emailGateway.props().simulated(), zaloBot.linkable());
     }
 
     /** gửi ngay một SMS thật để kiểm tra cấu hình */
@@ -345,7 +367,7 @@ public class CustomerNotificationService {
     }
 
     /** 0912… → 84912… as eSMS / Zalo expect */
-    private static String intl(String phone) {
+    static String intl(String phone) {
         if (phone == null) return "";
         String p = phone.replaceAll("\\D", "");
         return p.startsWith("0") ? "84" + p.substring(1) : p;

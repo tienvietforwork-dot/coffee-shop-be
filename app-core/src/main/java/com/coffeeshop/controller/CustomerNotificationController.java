@@ -4,8 +4,11 @@ import com.coffeeshop.entity.NotificationMessage;
 import com.coffeeshop.entity.NotificationTemplate;
 import com.coffeeshop.security.Perm;
 import com.coffeeshop.service.CustomerNotificationService;
+import com.coffeeshop.service.ZaloBotService;
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,6 +23,7 @@ import java.util.Map;
 public class CustomerNotificationController {
 
     private final CustomerNotificationService service;
+    private final ZaloBotService zaloBot;
 
     public record TemplateRequest(Boolean enabled, String znsTemplateId, String smsContent, Boolean smsFallback, Boolean emailEnabled) {
     }
@@ -75,6 +79,20 @@ public class CustomerNotificationController {
     @PreAuthorize(Perm.CAN_NOTIFICATIONS)
     public Message test(@RequestBody TestRequest r) {
         return Message.from(service.sendTest(r.phone()));
+    }
+
+    /** trang theo dõi đơn: QR mở bot + mã để khách nhận tin qua Zalo (POST vì có thể tạo mã mới) */
+    @PostMapping("/api/public/orders/{orderCode}/zalo-link")
+    public ZaloBotService.LinkInfo zaloLink(@PathVariable String orderCode) {
+        return zaloBot.linkInfo(orderCode);
+    }
+
+    /** Zalo gọi khi khách nhắn cho bot */
+    @PostMapping(ZaloBotService.WEBHOOK)
+    public ResponseEntity<Map<String, String>> zaloWebhook(@RequestHeader(name = "X-Bot-Api-Secret-Token", required = false) String secret,
+                                                           @RequestBody JsonNode event) {
+        return zaloBot.onEvent(secret, event) ? ResponseEntity.ok(Map.of("message", "Success"))
+                : ResponseEntity.status(403).body(Map.of("message", "Unauthorized"));
     }
 
     /** eSMS gọi GET khi có kết quả gửi */

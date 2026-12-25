@@ -31,7 +31,7 @@ public class NotificationMessage {
     /** PENDING, SENT (provider accepted), DELIVERED (callback), FAILED */
     @Column(nullable = false, length = 15)
     private String status;
-    /** ZNS or SMS — how it actually went */
+    /** ZALO (bot), ZNS or SMS — how it actually went */
     @Column(length = 5)
     private String channel;
     @Column(name = "request_id", nullable = false, length = 48, unique = true)
