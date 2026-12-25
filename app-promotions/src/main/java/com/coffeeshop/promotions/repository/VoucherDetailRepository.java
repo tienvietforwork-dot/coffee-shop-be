@@ -37,7 +37,7 @@ public interface VoucherDetailRepository extends JpaRepository<VoucherDetail, Lo
 
     List<VoucherDetail> findByVoucher_IdAndStatus(Long voucherId, VoucherStatus status);
 
-    List<VoucherDetail> findByVoucher_IdAndStatusNot(Long voucherId, VoucherStatus status);
+    List<VoucherDetail> findByVoucher_IdAndStatusIn(Long voucherId, List<VoucherStatus> statuses);
 
     @EntityGraph(attributePaths = {"voucher", "voucher.customerGroup", "customer"})
     List<VoucherDetail> findAllByOrderByIssuedAtDesc();

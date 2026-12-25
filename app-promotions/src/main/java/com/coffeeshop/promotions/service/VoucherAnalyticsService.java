@@ -97,7 +97,7 @@ public class VoucherAnalyticsService {
         long totalIssued = 0;
         long totalRedeemed = 0;
         long totalOrdersWithVoucher = 0;
-        BigDecimal grossWithVoucher = BigDecimal.ZERO;
+        BigDecimal netWithVoucher = BigDecimal.ZERO;
         BigDecimal discountCost = BigDecimal.ZERO;
         BigDecimal estimatedExposure = BigDecimal.ZERO;
 
@@ -106,21 +106,21 @@ public class VoucherAnalyticsService {
             DetailAgg d = detailByVoucher.getOrDefault(v.getId(), DetailAgg.EMPTY);
             OrderAgg o = orderByVoucher.getOrDefault(v.getId(), OrderAgg.EMPTY);
 
-            long issued = d.issuedCount > 0 ? d.issuedCount : (v.getQuantity() == null ? 0 : v.getQuantity());
+            long issued = d.issuedCount;
             long redeemed = d.redeemedCount;
             double convPct = pct(redeemed, issued);
 
             BigDecimal vDiscount = o.discountCost;
-            BigDecimal vNet = o.grossRevenue.subtract(vDiscount);
+            BigDecimal vNet = o.netRevenue;
             BigDecimal vAov = o.orderCount > 0
-                    ? o.grossRevenue.divide(BigDecimal.valueOf(o.orderCount), MathContext.DECIMAL64)
+                    ? o.netRevenue.divide(BigDecimal.valueOf(o.orderCount), MathContext.DECIMAL64)
                     : BigDecimal.ZERO;
             BigDecimal maxExp = estimateMaxExposure(v);
 
             totalIssued += issued;
             totalRedeemed += redeemed;
             totalOrdersWithVoucher += o.orderCount;
-            grossWithVoucher = grossWithVoucher.add(o.grossRevenue);
+            netWithVoucher = netWithVoucher.add(o.netRevenue);
             discountCost = discountCost.add(vDiscount);
             estimatedExposure = estimatedExposure.add(maxExp);
 
@@ -154,15 +154,14 @@ public class VoucherAnalyticsService {
                 Comparator.nullsLast(Comparator.naturalOrder())
         ).reversed());
 
-        BigDecimal netWithVoucher = grossWithVoucher.subtract(discountCost);
-        BigDecimal grossWithoutVoucher = withoutVoucherOrders.grossRevenue != null
-                ? withoutVoucherOrders.grossRevenue
+        BigDecimal grossWithoutVoucher = withoutVoucherOrders.netRevenue != null
+                ? withoutVoucherOrders.netRevenue
                 : BigDecimal.ZERO;
         BigDecimal bundleRevenue = bundleAgg.revenue != null ? bundleAgg.revenue : BigDecimal.ZERO;
         BigDecimal totalRevenue = netWithVoucher.add(bundleRevenue);
 
         BigDecimal aovWith = totalOrdersWithVoucher > 0 
-                ? grossWithVoucher.divide(BigDecimal.valueOf(totalOrdersWithVoucher), MathContext.DECIMAL64)
+                ? netWithVoucher.divide(BigDecimal.valueOf(totalOrdersWithVoucher), MathContext.DECIMAL64)
                 : BigDecimal.ZERO;
         BigDecimal aovWithout = withoutVoucherOrders.orderCount > 0
                 ? grossWithoutVoucher.divide(BigDecimal.valueOf(withoutVoucherOrders.orderCount), MathContext.DECIMAL64)
@@ -250,7 +249,7 @@ public class VoucherAnalyticsService {
             int dayIndex = 1;
             for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
                 TimeSeriesAcc acc = dailyMap.getOrDefault(d, new TimeSeriesAcc());
-                BigDecimal net = acc.gross.subtract(acc.discount);
+                BigDecimal net = acc.net;
                 totalNet = totalNet.add(net);
                 totalDiscount = totalDiscount.add(acc.discount);
                 totalIssued += acc.issued;
@@ -451,7 +450,7 @@ public class VoucherAnalyticsService {
                 .sorted(Map.Entry.comparingByKey())
                 .map(e -> {
                     TimeSeriesAcc acc = e.getValue();
-                    BigDecimal net = acc.gross.subtract(acc.discount);
+                    BigDecimal net = acc.net;
                     BigDecimal bundle = includeBundleInTotal ? acc.bundleRevenue : BigDecimal.ZERO;
                     return VoucherAnalyticsResponse.TimeSeriesPoint.builder()
                             .date(e.getKey())
@@ -481,12 +480,11 @@ public class VoucherAnalyticsService {
 
     private BundleAgg loadBundleRevenue(LocalDateTime from, LocalDateTime to) {
         Query q = entityManager.createNativeQuery("""
-                SELECT COALESCE(SUM(COALESCE(vb.quantity, 0)), 0) AS sold_cnt,
-                       COALESCE(SUM(COALESCE(vb.price, 0) * COALESCE(vb.quantity, 0)), 0) AS bundle_rev
-                FROM voucher_bundles vb
-                WHERE COALESCE(vb.del_flag, false) = false
-                  AND vb.status IN ('ACTIVE', 'PAUSED', 'ENDED')
-                  AND vb.updated_at BETWEEN :fromDt AND :toDt
+                SELECT COUNT(*) AS sold_cnt,
+                       COALESCE(SUM(r.price), 0) AS bundle_rev
+                FROM voucher_bundle_registrations r
+                WHERE r.del_flag = false
+                  AND r.registered_at BETWEEN :fromDt AND :toDt
                 """);
         q.setParameter("fromDt", from);
         q.setParameter("toDt", to);
@@ -496,13 +494,12 @@ public class VoucherAnalyticsService {
 
     private void mergeSeriesBundles(Map<LocalDate, TimeSeriesAcc> map, LocalDateTime from, LocalDateTime to) {
         Query q = entityManager.createNativeQuery("""
-                SELECT DATE(vb.updated_at) AS d,
-                       COALESCE(SUM(COALESCE(vb.price, 0) * COALESCE(vb.quantity, 0)), 0) AS bundle_rev
-                FROM voucher_bundles vb
-                WHERE COALESCE(vb.del_flag, false) = false
-                  AND vb.status IN ('ACTIVE', 'PAUSED', 'ENDED')
-                  AND vb.updated_at BETWEEN :fromDt AND :toDt
-                GROUP BY DATE(vb.updated_at)
+                SELECT DATE(r.registered_at) AS d,
+                       COALESCE(SUM(r.price), 0) AS bundle_rev
+                FROM voucher_bundle_registrations r
+                WHERE r.del_flag = false
+                  AND r.registered_at BETWEEN :fromDt AND :toDt
+                GROUP BY DATE(r.registered_at)
                 """);
         q.setParameter("fromDt", from);
         q.setParameter("toDt", to);
@@ -649,7 +646,7 @@ public class VoucherAnalyticsService {
             TimeSeriesAcc acc = map.get(d);
             if (acc != null) {
                 acc.orders += ((Number) r[1]).longValue();
-                acc.gross = acc.gross.add(toBigDecimal(r[2]));
+                acc.net = acc.net.add(toBigDecimal(r[2]));
                 acc.discount = acc.discount.add(toBigDecimal(r[3]));
             }
         }
@@ -727,7 +724,7 @@ public class VoucherAnalyticsService {
                 TimeSeriesAcc acc = daily.get(d);
                 if (acc != null) {
                     acc.orders += ((Number) r[2]).longValue();
-                    acc.gross = acc.gross.add(toBigDecimal(r[3]));
+                    acc.net = acc.net.add(toBigDecimal(r[3]));
                     acc.discount = acc.discount.add(toBigDecimal(r[4]));
                 }
             }
@@ -795,12 +792,13 @@ public class VoucherAnalyticsService {
     private static final class OrderAgg {
         static final OrderAgg EMPTY = new OrderAgg(0, BigDecimal.ZERO, BigDecimal.ZERO);
         final long orderCount;
-        final BigDecimal grossRevenue;
+        /** SUM(orders.total_amount): tiền khách phải trả, đã trừ giảm giá — không trừ voucher lần nữa. */
+        final BigDecimal netRevenue;
         final BigDecimal discountCost;
 
-        OrderAgg(long orderCount, BigDecimal grossRevenue, BigDecimal discountCost) {
+        OrderAgg(long orderCount, BigDecimal netRevenue, BigDecimal discountCost) {
             this.orderCount = orderCount;
-            this.grossRevenue = grossRevenue;
+            this.netRevenue = netRevenue;
             this.discountCost = discountCost;
         }
     }
@@ -809,7 +807,7 @@ public class VoucherAnalyticsService {
         long issued;
         long redeemed;
         long orders;
-        BigDecimal gross = BigDecimal.ZERO;
+        BigDecimal net = BigDecimal.ZERO;
         BigDecimal discount = BigDecimal.ZERO;
         BigDecimal bundleRevenue = BigDecimal.ZERO;
     }
