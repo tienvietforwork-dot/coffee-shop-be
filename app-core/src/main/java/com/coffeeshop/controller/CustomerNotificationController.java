@@ -62,12 +62,28 @@ public class CustomerNotificationController {
         return Message.from(service.resend(id));
     }
 
-    /** eSMS delivery report: {RequestId, Status (1 = delivered), Channel} */
-    @PostMapping("/api/public/notifications/esms/callback")
-    public Map<String, String> callback(@RequestParam(required = false) String token, @RequestBody Map<String, Object> body) {
-        boolean ok = "1".equals(String.valueOf(body.get("Status"))) || "DELIVERED".equalsIgnoreCase(String.valueOf(body.get("Status")));
-        boolean found = service.delivered(String.valueOf(body.get("RequestId")), ok,
-                body.get("Channel") == null ? null : String.valueOf(body.get("Channel")).toUpperCase(), token);
-        return Map.of("result", found ? "ok" : "ignored");
+    public record TestRequest(String phone) {
+    }
+
+    @GetMapping("/api/notifications/channels")
+    @PreAuthorize(Perm.CAN_NOTIFICATIONS)
+    public CustomerNotificationService.Channels channels() {
+        return service.channels();
+    }
+
+    @PostMapping("/api/notifications/test")
+    @PreAuthorize(Perm.CAN_NOTIFICATIONS)
+    public Message test(@RequestBody TestRequest r) {
+        return Message.from(service.sendTest(r.phone()));
+    }
+
+    /** eSMS gọi GET khi có kết quả gửi */
+    @GetMapping("/api/public/notifications/esms/callback/{token}")
+    public Map<String, String> callback(@PathVariable String token, @RequestParam(name = "SMSID", required = false) String smsId,
+                                        @RequestParam(name = "SendStatus", required = false) String sendStatus,
+                                        @RequestParam(name = "SendSuccess", defaultValue = "0") int success,
+                                        @RequestParam(name = "SendFailed", defaultValue = "0") int failed,
+                                        @RequestParam(name = "error_info", required = false) String errorInfo) {
+        return Map.of("result", service.delivered(token, smsId, sendStatus, success, failed, errorInfo) ? "ok" : "ignored");
     }
 }
