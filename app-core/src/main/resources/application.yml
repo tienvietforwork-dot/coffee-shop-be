@@ -96,12 +96,22 @@ app:
     seller-address: ${SELLER_ADDRESS:Quận 1, TP. Hồ Chí Minh}
     series: ${EINVOICE_SERIES:2C26MCH}
   notify:
+    # DB dùng chung: máy chỉ mô phỏng chờ chừng này giây để máy gửi thật lấy tin trước
+    simulated-delay-seconds: ${NOTIFY_SIMULATED_DELAY:120}
+    # SMS thật qua SIM trên điện thoại Android (app "SMS Gateway for Android"): có username + password là gửi thật
+    smsgate:
+      username: ${SMSGATE_USERNAME:}
+      password: ${SMSGATE_PASSWORD:}
+      sim-number: ${SMSGATE_SIM:}
+    # Zalo ZNS + SMS brandname, cần đăng ký và được duyệt trước
     esms:
       mode: ${ESMS_MODE:simulated}
       api-key: ${ESMS_API_KEY:}
       secret-key: ${ESMS_SECRET_KEY:}
-      brandname: ${ESMS_BRANDNAME:COFFEEHOLIC}
+      brandname: ${ESMS_BRANDNAME:}
       oa-id: ${ZALO_OA_ID:}
+      callback-base: ${ESMS_CALLBACK_BASE:}
+      callback-token: ${ESMS_CALLBACK_TOKEN:}
     # thông báo đơn qua email (miễn phí): simulated (mặc định, chỉ ghi nhật ký) | smtp (gửi thật qua spring.mail.*)
     email:
       mode: ${MAIL_MODE:simulated}

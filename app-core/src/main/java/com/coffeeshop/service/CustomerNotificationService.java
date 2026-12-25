@@ -8,8 +8,10 @@ import com.coffeeshop.entity.enums.OrderStatus;
 import com.coffeeshop.entity.enums.OrderType;
 import com.coffeeshop.exception.BadRequestException;
 import com.coffeeshop.exception.ResourceNotFoundException;
+import com.coffeeshop.integration.SendResult;
 import com.coffeeshop.integration.email.EmailGateway;
 import com.coffeeshop.integration.esms.EsmsGateway;
+import com.coffeeshop.integration.smsgate.SmsGateGateway;
 import com.coffeeshop.repository.NotificationMessageRepository;
 import com.coffeeshop.repository.NotificationTemplateRepository;
 import com.coffeeshop.security.CurrentUser;
@@ -18,9 +20,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.text.NumberFormat;
 import java.time.LocalDate;
@@ -34,6 +38,7 @@ import java.util.Map;
  * Thông báo đơn hàng cho khách qua Zalo ZNS / SMS brandname (tin chăm sóc khách hàng, không quảng cáo): xác nhận đơn,
  * đồ uống sẵn sàng (mang về), đang giao, hoàn tất, hủy. Only QR / online orders with a phone; counter customers are there.
  * Messages are queued with the order and sent by a job (retries, ZNS → SMS fallback); each event goes once.
+ * SMS thật đi qua SIM trên điện thoại Android (SmsGateGateway) nếu đã cấu hình, không thì brandname của eSMS; ZNS qua eSMS.
  */
 @Slf4j
 @Service
@@ -42,15 +47,25 @@ public class CustomerNotificationService {
 
     private static final int MAX_ATTEMPTS = 3;
     private static final String EMAIL = "EMAIL";
+    private static final String ZNS = "ZNS";
+    private static final String SMS = "SMS";
+    private static final String TEST = "TEST";
+    /** provider_ref của lần gửi chưa rõ kết quả: giữ mã yêu cầu để lần sau gửi lại đúng mã đó */
+    private static final String UNSURE = "REQ:";
 
     private final NotificationTemplateRepository templateRepository;
     private final NotificationMessageRepository messageRepository;
-    private final EsmsGateway gateway;
+    private final EsmsGateway esms;
+    private final SmsGateGateway smsGate;
     private final EmailGateway emailGateway;
     private final ObjectMapper json;
+    private final TransactionTemplate tx;
 
     @Value("${app.public-site-url:http://localhost:5173}")
     private String siteUrl;
+    /** DB dùng chung: máy chưa cấu hình (chỉ mô phỏng) nhường máy gửi thật lấy tin trước */
+    @Value("${app.notify.simulated-delay-seconds:120}")
+    private long simulatedDelaySeconds;
 
     /** called on every order status change */
     @Transactional
@@ -71,77 +86,180 @@ public class CustomerNotificationService {
         if (messageRepository.existsByRequestId(requestId)) return;
         Map<String, String> params = params(order, to);
         String phone = intl(order.getCustomer().getPhone());
-        messageRepository.save(NotificationMessage.builder().order(order).templateCode(code).phone(phone)
+        if (!phone.isEmpty()) messageRepository.save(NotificationMessage.builder().order(order).templateCode(code).phone(phone)
                 .status("PENDING").requestId(requestId).params(write(params)).content(render(t.getSmsContent(), params))
                 .createdAt(LocalDateTime.now()).build());
         // email (miễn phí): cùng nội dung nhưng giữ dấu tiếng Việt, khi khách có email và mẫu bật email
         String email = order.getCustomer().getEmail();
         if (t.isEmailEnabled() && email != null && !email.isBlank()) {
-            Map<String, String> ep = new LinkedHashMap<>(params);
-            ep.put("amount", NumberFormat.getInstance(new Locale("vi", "VN")).format(order.getTotalAmount()) + "đ");
-            ep.put("status", accentedStatus(to));
             messageRepository.save(NotificationMessage.builder().order(order).templateCode(code).phone(phone).email(email.trim())
-                    .channel(EMAIL).status("PENDING").requestId(requestId + "-" + EMAIL).params(write(ep))
-                    .content(fill(t.getSmsContent(), ep)).createdAt(LocalDateTime.now()).build());
+                    .channel(EMAIL).status("PENDING").requestId(requestId + "-" + EMAIL).params(write(params))
+                    .content(fill(t.getSmsContent(), params)).createdAt(LocalDateTime.now()).build());
         }
     }
 
     @Scheduled(fixedDelayString = "${app.notify.send-ms:10000}", initialDelay = 20_000)
-    @Transactional
     public int sendQueued() {
         int sent = 0;
-        for (NotificationMessage m : messageRepository.findQueued(MAX_ATTEMPTS)) {
-            NotificationTemplate t = templateRepository.findById(m.getTemplateCode()).orElse(null);
-            if (t == null || !t.isEnabled() || (m.getEmail() != null && !t.isEmailEnabled())) {
-                m.setStatus("FAILED");
-                m.setError(t != null && t.isEnabled() ? "Mẫu tin đã tắt gửi email" : "Mẫu tin đã tắt");
-                continue;
-            }
-            if (m.getEmail() != null) {
-                String subject = t.getName() + " · đơn " + (m.getOrder() == null ? "" : m.getOrder().getOrderCode());
-                EmailGateway.Result r = emailGateway.send(m.getEmail(), subject, m.getContent(), read(m.getParams()).get("link"),
-                        m.getRequestId() + (m.getAttempts() > 0 ? "-" + m.getAttempts() : ""));
-                m.setAttempts(m.getAttempts() + 1);
-                if (r.accepted()) {
-                    m.setStatus("SENT");
-                    m.setProviderRef(r.providerRef() == null ? null : r.providerRef().substring(0, Math.min(60, r.providerRef().length())));
-                    m.setSentAt(LocalDateTime.now());
-                    m.setError(null);
-                    sent++;
-                } else {
-                    m.setError(r.error() == null ? "Lỗi gửi email" : r.error().substring(0, Math.min(500, r.error().length())));
-                    if (m.getAttempts() >= MAX_ATTEMPTS) m.setStatus("FAILED");
-                }
-                continue;
-            }
-            EsmsGateway.Result r = gateway.send(m.getPhone(), t.getZnsTemplateId(), read(m.getParams()), m.getContent(), t.isSmsFallback(),
-                    m.getRequestId() + (m.getAttempts() > 0 ? "-" + m.getAttempts() : ""));
-            m.setAttempts(m.getAttempts() + 1);
-            if (r.accepted()) {
-                m.setStatus("SENT");
-                m.setChannel(r.channel());
-                m.setProviderRef(r.providerRef());
-                m.setSentAt(LocalDateTime.now());
-                m.setError(null);
-                sent++;
-            } else {
-                m.setError(r.error() == null ? "Lỗi gửi" : r.error().substring(0, Math.min(500, r.error().length())));
-                if (m.getAttempts() >= MAX_ATTEMPTS) m.setStatus("FAILED");
-            }
+        // mỗi tin một giao dịch: tin sau lỗi không làm tin đã gửi quay lại hàng đợi
+        for (Long id : messageRepository.findQueued(MAX_ATTEMPTS).stream().map(NotificationMessage::getId).toList()) {
+            if (Boolean.TRUE.equals(tx.execute(s -> sendOne(id)))) sent++;
         }
         return sent;
     }
 
-    /** delivery report from eSMS */
+    private boolean sendOne(Long id) {
+        NotificationMessage m = messageRepository.findById(id).orElseThrow();
+        if (!"PENDING".equals(m.getStatus())) return false;
+        if (simulated(m) && m.getCreatedAt().isAfter(LocalDateTime.now().minusSeconds(simulatedDelaySeconds))) return false;
+        NotificationTemplate t = templateRepository.findById(m.getTemplateCode()).orElse(null);
+        if (t == null || !t.isEnabled() || (m.getEmail() != null && !t.isEmailEnabled())) {
+            m.setStatus("FAILED");
+            m.setError(t != null && t.isEnabled() ? "Mẫu tin đã tắt gửi email" : "Mẫu tin đã tắt");
+            return false;
+        }
+        if (m.getEmail() != null) {
+            String subject = t.getName() + " · đơn " + (m.getOrder() == null ? "" : m.getOrder().getOrderCode());
+            EmailGateway.Result r = emailGateway.send(m.getEmail(), subject, m.getContent(), read(m.getParams()).get("link"),
+                    m.getRequestId() + (m.getAttempts() > 0 ? "-" + m.getAttempts() : ""));
+            m.setAttempts(m.getAttempts() + 1);
+            if (r.accepted()) {
+                m.setStatus("SENT");
+                m.setProviderRef(r.providerRef() == null ? null : r.providerRef().substring(0, Math.min(60, r.providerRef().length())));
+                m.setSentAt(LocalDateTime.now());
+                m.setError(null);
+            } else {
+                m.setError(r.error() == null ? "Lỗi gửi email" : r.error().substring(0, Math.min(500, r.error().length())));
+                if (m.getAttempts() >= MAX_ATTEMPTS) m.setStatus("FAILED");
+            }
+            return "SENT".equals(m.getStatus());
+        }
+        return sendPhone(m, t);
+    }
+
+    /** không có kênh thật nào cho tin này */
+    private boolean simulated(NotificationMessage m) {
+        return m.getEmail() != null ? emailGateway.props().simulated() : !esms.znsLive() && !smsLive();
+    }
+
+    private boolean smsLive() {
+        return smsGate.live() || esms.smsLive();
+    }
+
+    /** Zalo trước (mẫu có ID ZNS), không được thì SMS */
+    private boolean sendPhone(NotificationMessage m, NotificationTemplate t) {
+        boolean hasZns = t.getZnsTemplateId() != null && !t.getZnsTemplateId().isBlank();
+        boolean zns = hasZns && !SMS.equals(m.getChannel());
+        String id = requestId(m);
+        m.setAttempts(m.getAttempts() + 1);
+        if (simulated(m)) return record(m, zns ? ZNS : SMS, SendResult.ok("SIM-" + m.getRequestId()), id);
+        if (zns) {
+            SendResult r = esms.znsLive() ? esms.sendZns(m.getPhone(), t.getZnsTemplateId(), read(m.getParams()), id)
+                    : SendResult.rejected("Chưa cấu hình eSMS để gửi Zalo");
+            // chưa rõ kết quả thì không gửi thêm SMS, tránh khách nhận hai tin
+            if (r.accepted() || r.unknown() || !t.isSmsFallback() || !smsLive()) return record(m, ZNS, r, id);
+            m.setChannel(SMS);
+            id = requestId(m) + "s";
+        }
+        return record(m, SMS, sendSms(m, id), id);
+    }
+
+    private SendResult sendSms(NotificationMessage m, String id) {
+        if (smsGate.live()) return smsGate.send(m.getPhone(), m.getContent(), id);
+        if (esms.smsLive()) return esms.sendSms(m.getPhone(), m.getContent(), id);
+        return SendResult.rejected("Chưa cấu hình kênh gửi SMS");
+    }
+
+    /** mỗi lần gửi một mã mới, trừ khi lần trước chưa rõ kết quả */
+    private static String requestId(NotificationMessage m) {
+        String ref = m.getProviderRef();
+        return ref != null && ref.startsWith(UNSURE) ? ref.substring(UNSURE.length())
+                : m.getRequestId() + "-" + Long.toString(System.currentTimeMillis() / 1000, 36);
+    }
+
+    private boolean record(NotificationMessage m, String channel, SendResult r, String requestId) {
+        if (r.accepted()) {
+            m.setStatus("SENT");
+            m.setChannel(channel);
+            m.setProviderRef(cut(r.providerRef(), 60));
+            m.setSentAt(LocalDateTime.now());
+            m.setError(null);
+            return true;
+        }
+        m.setProviderRef(r.unknown() ? UNSURE + requestId : null);
+        m.setError(r.error() == null ? "Lỗi gửi" : cut(r.error(), 500));
+        if (m.getAttempts() >= MAX_ATTEMPTS) m.setStatus("FAILED");
+        return false;
+    }
+
+    private static String cut(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max);
+    }
+
+    /** hỏi điện thoại Android xem tin đã đến khách chưa */
+    @Scheduled(fixedDelayString = "${app.notify.status-ms:30000}", initialDelay = 30_000)
     @Transactional
-    public boolean delivered(String requestId, boolean ok, String channel, String token) {
-        if (token == null || !token.equals(gateway.props().getCallbackToken())) return false;
-        NotificationMessage m = messageRepository.findByRequestId(requestId).orElse(null);
-        if (m == null) return false;
-        m.setStatus(ok ? "DELIVERED" : "FAILED");
-        if (channel != null) m.setChannel(channel);
+    public void refreshSmsStatus() {
+        if (!smsGate.live()) return;
+        for (NotificationMessage m : messageRepository.findAwaitingReport(SmsGateGateway.REF + "%", LocalDateTime.now().minusHours(2), PageRequest.of(0, 20))) {
+            SmsGateGateway.State s = smsGate.state(m.getProviderRef());
+            if (s == null) continue;
+            if ("Delivered".equals(s.state())) {
+                m.setStatus("DELIVERED");
+            } else if ("Failed".equals(s.state()) || "Cancelled".equals(s.state())) {
+                m.setStatus("FAILED");
+                m.setError(cut("Điện thoại không gửi được: " + (s.error() == null ? s.state() : s.error()), 500));
+            }
+        }
+    }
+
+    /** kết quả gửi từ eSMS (SendStatus 5 = đã xử lý xong, 4 = từ chối); Zalo không đến được khách thì chuyển sang SMS */
+    @Transactional
+    public boolean delivered(String token, String smsId, String sendStatus, int success, int failed, String errorInfo) {
+        String expected = esms.props().getCallbackToken();
+        if (expected.isBlank() || !expected.equals(token) || smsId == null || smsId.isBlank()) return false;
+        NotificationMessage m = messageRepository.findFirstByProviderRef(smsId).orElse(null);
+        if (m == null || !"SENT".equals(m.getStatus())) return false;
+        if ("5".equals(sendStatus) && success > 0) {
+            m.setStatus("DELIVERED");
+        } else if ("4".equals(sendStatus) || ("5".equals(sendStatus) && failed > 0)) {
+            m.setError(cut((ZNS.equals(m.getChannel()) ? "Zalo không gửi được" : "SMS không gửi được") + (errorInfo == null ? "" : ": " + errorInfo), 500));
+            NotificationTemplate t = templateRepository.findById(m.getTemplateCode()).orElse(null);
+            if (ZNS.equals(m.getChannel()) && t != null && t.isSmsFallback() && smsLive()) {
+                m.setChannel(SMS);
+                m.setStatus("PENDING");
+                m.setAttempts(0);
+                m.setProviderRef(null);
+            } else {
+                m.setStatus("FAILED");
+            }
+        }
         return true;
     }
+
+    /** kênh nào gửi thật, kênh nào đang mô phỏng (không trả khóa) */
+    public record Channels(boolean smsLive, String smsProvider, boolean znsLive, boolean emailLive) {
+    }
+
+    public Channels channels() {
+        return new Channels(smsLive(), smsGate.live() ? "ANDROID" : esms.smsLive() ? "ESMS" : null, esms.znsLive(), !emailGateway.props().simulated());
+    }
+
+    /** gửi ngay một SMS thật để kiểm tra cấu hình */
+    @Transactional
+    public NotificationMessage sendTest(String rawPhone) {
+        String phone = intl(rawPhone);
+        if (!phone.matches("84[35789]\\d{8}")) throw new BadRequestException("Số điện thoại di động không hợp lệ");
+        if (!smsLive()) throw new BadRequestException("Chưa cấu hình kênh gửi SMS thật (xem SETUP.md, mục Gửi SMS / Zalo thật)");
+        LocalDateTime now = LocalDateTime.now();
+        NotificationMessage m = NotificationMessage.builder().templateCode(TEST).phone(phone).status("PENDING").attempts(MAX_ATTEMPTS)
+                .requestId("TEST-" + Long.toString(System.currentTimeMillis(), 36).toUpperCase())
+                .content("Coffeeholic: tin nhan thu luc " + now.toLocalTime().withNano(0) + ". Kenh SMS da hoat dong.").createdAt(now).build();
+        String id = requestId(m);
+        record(m, SMS, sendSms(m, id), id);
+        return messageRepository.save(m);
+    }
+
 
     // ---- quản lý -------------------------------------------------------------------
 
@@ -179,9 +297,12 @@ public class CustomerNotificationService {
     public NotificationMessage resend(Long id) {
         NotificationMessage m = messageRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tin: " + id));
         if (!"FAILED".equals(m.getStatus())) throw new BadRequestException("Chỉ gửi lại tin lỗi");
+        if (TEST.equals(m.getTemplateCode())) throw new BadRequestException("Tin thử: bấm Gửi thử để gửi tin mới");
         m.setStatus("PENDING");
         m.setAttempts(0);
         m.setError(null);
+        if (m.getEmail() == null) m.setChannel(null); // thử lại từ Zalo
+        if (m.getProviderRef() != null && !m.getProviderRef().startsWith(UNSURE)) m.setProviderRef(null);
         return m;
     }
 
@@ -191,14 +312,8 @@ public class CustomerNotificationService {
         Map<String, String> p = new LinkedHashMap<>();
         p.put("customer_name", o.getCustomer().getFullName() == null ? "Quý khách" : o.getCustomer().getFullName());
         p.put("order_code", o.getOrderCode());
-        p.put("amount", NumberFormat.getInstance(new Locale("vi", "VN")).format(o.getTotalAmount()) + "d");
-        p.put("status", switch (to) {
-            case PREPARING -> "Dang pha che";
-            case READY -> "San sang";
-            case DELIVERING -> "Dang giao";
-            case COMPLETED -> "Hoan tat";
-            default -> "Da huy";
-        });
+        p.put("amount", NumberFormat.getInstance(new Locale("vi", "VN")).format(o.getTotalAmount()) + "đ");
+        p.put("status", accentedStatus(to));
         p.put("link", siteUrl + "/order/" + o.getOrderCode());
         var shipper = o.getShipment() == null ? null : o.getShipment().getShipper();
         p.put("driver", shipper == null ? "" : shipper.getFullName() + " " + shipper.getPhone()); // người giao của quán
@@ -231,6 +346,7 @@ public class CustomerNotificationService {
 
     /** 0912… → 84912… as eSMS / Zalo expect */
     private static String intl(String phone) {
+        if (phone == null) return "";
         String p = phone.replaceAll("\\D", "");
         return p.startsWith("0") ? "84" + p.substring(1) : p;
     }

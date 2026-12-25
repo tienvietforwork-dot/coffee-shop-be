@@ -89,3 +89,23 @@ tên module khi đã đăng nhập. Swagger từng app: `http://localhost:<cổn
 | Trang module báo "chưa sẵn sàng" | App đó chưa chạy, sai cổng, hoặc chưa có endpoint |
 | 403 khi gọi API module | Chưa đăng nhập, tài khoản không phải ADMIN, hoặc `JWT_SECRET` khác app-core |
 | Login lỗi 500 `JDBC exception` | Chưa có `coffee-shop-be/.env` nên app-core nối vào `localhost:5432` |
+
+## Gửi SMS / Zalo thật (app-core)
+
+Mặc định tin SMS / Zalo chỉ **mô phỏng**. Đặt các biến dưới đây trên service app-core ở Render. Chỉ đặt ở **một** nơi: mọi máy
+dùng chung hàng đợi trong Neon, hai nơi cùng gửi thật có thể làm khách nhận hai tin. Máy không cấu hình tự nhường 2 phút.
+
+**SMS bằng SIM của quán (không cần đăng ký brandname hay duyệt mẫu)**
+
+1. Điện thoại Android có SIM gửi được SMS, luôn cắm sạc và có mạng. Cài app *SMS Gateway for Android* (https://docs.sms-gate.app).
+2. Trong app bật **Cloud Server**, bấm Online; tab Home hiện username và password. Tắt tối ưu pin cho app.
+3. Đặt `SMSGATE_USERNAME`, `SMSGATE_PASSWORD` (máy 2 SIM: thêm `SMSGATE_SIM=1` hoặc `2`), và `PUBLIC_SITE_URL` là địa chỉ web thật.
+4. Vào Quản trị → Thông báo → **Gửi thử SMS**.
+
+Khách thấy số điện thoại của SIM. Số điện thoại và nội dung tin đi qua máy chủ sms-gate.app. Chỉ dùng cho tin về đơn hàng: gửi
+quảng cáo hoặc gửi dồn dập dễ bị nhà mạng khóa SIM.
+
+**Zalo ZNS (cần Official Account và mẫu tin được duyệt)**, qua eSMS: `ESMS_MODE=production` (`sandbox`: gọi thử, không gửi),
+`ESMS_API_KEY`, `ESMS_SECRET_KEY`, `ZALO_OA_ID`; `ESMS_CALLBACK_BASE` = địa chỉ công khai mà `/api/public/...` tới được app-core và
+`ESMS_CALLBACK_TOKEN` = chuỗi ngẫu nhiên, để nhận kết quả và tự chuyển sang SMS khi Zalo không tới. Rồi nhập ID mẫu ở màn hình Mẫu tin;
+mẫu chỉ dùng các biến: `customer_name, order_code, amount, status, link, driver, reason`. Có `ESMS_BRANDNAME` thì SMS cũng đi được qua eSMS.
