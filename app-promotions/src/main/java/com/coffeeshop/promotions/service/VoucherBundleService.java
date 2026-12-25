@@ -40,6 +40,7 @@ public class VoucherBundleService {
     private final CustomerGroupMemberRepository customerGroupMemberRepository;
     private final CustomerRepository customerRepository;
     private final VoucherDetailRepository voucherDetailRepository;
+    private final VoucherBundleRegistrationRepository voucherBundleRegistrationRepository;
 
     @Transactional(readOnly = true)
     public List<VoucherBundleResponse> getAll() {
@@ -239,18 +240,12 @@ public class VoucherBundleService {
     public VoucherBundleResponse registerBundle(Long bundleId, VoucherBundleRegisterRequest request) {
         Authentication authentication = getCurrentAuthentication();
         String username = extractUsername(authentication);
-        Set<Long> joinedGroupIds = customerGroupMemberRepository.findGroupIdsByUsername(username);
-        Set<Long> safeGroupIds = joinedGroupIds != null ? joinedGroupIds : Collections.emptySet();
-
-        VoucherBundle bundle = voucherBundleRepository.findByIdWithItems(bundleId)
+        // khóa gói để không bán quá số lượng / đăng ký trùng khi nhiều yêu cầu cùng lúc
+        VoucherBundle bundle = voucherBundleRepository.findByIdForUpdate(bundleId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy gói voucher"));
 
         if (bundle.getStatus() != PromotionStatus.ACTIVE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Gói voucher hiện không hoạt động");
-        }
-
-        if (!isVisibleToCustomer(bundle, safeGroupIds)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn không thuộc đối tượng áp dụng của gói voucher này");
         }
 
         int currentBundleQty = bundle.getQuantity() != null ? bundle.getQuantity() : 0;
@@ -260,9 +255,26 @@ public class VoucherBundleService {
         }
 
         Customer customer = resolveCustomerForRegistration(authentication, username, request);
+        // xét nhóm của khách nhận gói, không phải của nhân viên đang thao tác
+        if (bundle.getCustomerGroupStatus() == CustomerGroupStatus.CUSTOMER_GROUP
+                && !customerGroupMemberRepository.findEligibleCustomerIdsByGroupId(bundle.getCustomerGroupId()).contains(customer.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Khách hàng không thuộc đối tượng áp dụng của gói voucher này");
+        }
+        boolean selfRegister = request == null || request.getCustomerId() == null;
+        BigDecimal price = bundle.getPrice() != null ? bundle.getPrice() : BigDecimal.ZERO;
+        if (selfRegister && price.signum() > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Gói voucher này có phí, vui lòng thanh toán tại quầy để nhân viên đăng ký cho bạn");
+        }
+        if (selfRegister && voucherBundleRegistrationRepository.existsByVoucherBundleIdAndCustomerId(bundleId, customer.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Bạn đã đăng ký gói voucher này rồi");
+        }
 
-        List<VoucherBundleItem> items = bundle.getVoucherBundleItems();
-        if (items == null || items.isEmpty()) {
+        // khóa voucher theo thứ tự id để hai gói chung voucher không khóa chéo nhau
+        List<VoucherBundleItem> items = bundle.getVoucherBundleItems().stream()
+                .sorted(Comparator.comparing(item -> item.getVoucher().getId()))
+                .toList();
+        if (items.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Gói voucher chưa có voucher thành phần");
         }
 
@@ -282,6 +294,11 @@ public class VoucherBundleService {
             Long voucherId = item.getVoucher().getId();
             Voucher voucher = voucherRepository.findByIdForUpdate(voucherId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy voucher #" + voucherId));
+
+            if (voucher.getStatus() != PromotionStatus.ACTIVE
+                    || now.isBefore(voucher.getStartDate()) || !now.isBefore(voucher.getEndDate())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Voucher " + voucher.getCode() + " trong gói hiện không phát hành");
+            }
 
             int issueCount = qtyPerBundle.intValue();
             long occupiedSlots = voucherDetailRepository.countTakenSlots(voucherId, now);
@@ -318,6 +335,12 @@ public class VoucherBundleService {
         }
 
         voucherDetailRepository.saveAll(detailsToSave);
+        voucherBundleRegistrationRepository.save(VoucherBundleRegistration.builder()
+                .voucherBundleId(bundleId)
+                .customerId(customer.getId())
+                .price(price)
+                .registeredAt(now)
+                .build());
         bundle.setQuantity(currentBundleQty + 1);
         return new VoucherBundleResponse(voucherBundleRepository.save(bundle));
     }
@@ -338,54 +361,18 @@ public class VoucherBundleService {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy khách hàng"));
         }
 
-        Optional<Long> claimUserId = extractUserIdFromDetails(authentication.getDetails());
-        if (claimUserId.isPresent()) {
-            Optional<Customer> byUserId = customerRepository.findByUserIdNative(claimUserId.get());
-            if (byUserId.isPresent()) {
-                return byUserId.get();
-            }
-        }
-
-        Optional<Customer> byPhone = customerRepository.findByPhoneNative(username.trim());
-        if (byPhone.isPresent()) {
-            return byPhone.get();
-        }
-
-        Optional<Customer> byId = parseLongOrEmpty(username).flatMap(customerRepository::findById);
-        if (byId.isPresent()) {
-            return byId.get();
+        // tài khoản liên kết khách qua users.customer_id; số điện thoại chỉ là dự phòng
+        Optional<Customer> customer = customerRepository.findCustomerIdByUsername(username)
+                .flatMap(customerRepository::findById)
+                .or(() -> customerRepository.findByPhoneNative(username.trim()));
+        if (customer.isPresent()) {
+            return customer.get();
         }
 
         throw new ResponseStatusException(
                 HttpStatus.NOT_FOUND,
                 "Không tìm thấy khách hàng tương ứng với tài khoản: " + username
         );
-    }
-
-    private Optional<Long> extractUserIdFromDetails(Object details) {
-        if (details instanceof Map<?, ?>) {
-            Map<?, ?> map = (Map<?, ?>) details;
-            Object rawUserId = map.get("userId");
-            if (rawUserId instanceof Number) {
-                return Optional.of(((Number) rawUserId).longValue());
-            }
-            if (rawUserId != null) {
-                return parseLongOrEmpty(rawUserId.toString());
-            }
-        }
-        return Optional.empty();
-    }
-
-
-    private Optional<Long> parseLongOrEmpty(String value) {
-        if (value == null || value.isBlank()) {
-            return Optional.empty();
-        }
-        try {
-            return Optional.of(Long.parseLong(value.trim()));
-        } catch (NumberFormatException ex) {
-            return Optional.empty();
-        }
     }
 
     private boolean hasPrivilegedRegistrationRole(Authentication authentication) {
@@ -443,6 +430,7 @@ public class VoucherBundleService {
         return false;
     }
 
+    /** Số tiền tối đa khách được giảm nhờ voucher này trong gói ("Trị giá đến"). */
     private BigDecimal calculateBundleItemValue(Voucher voucher, long quantityPerBundle) {
         if (voucher == null || quantityPerBundle <= 0) {
             return BigDecimal.ZERO;
@@ -464,19 +452,13 @@ public class VoucherBundleService {
         }
 
         BigDecimal unitValue = switch (discountType) {
-            case PERCENTAGE -> maxOrderValue.subtract(
-                    maxOrderValue.divide(ONE_HUNDRED, MathContext.DECIMAL64).multiply(discountValue)
-            );
-            case FIXED_AMOUNT -> maxOrderValue.subtract(discountValue);
+            case PERCENTAGE -> maxOrderValue.multiply(discountValue).divide(ONE_HUNDRED, MathContext.DECIMAL64);
+            case FIXED_AMOUNT -> discountValue;
             default -> throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Loại giảm giá không được hỗ trợ cho gói voucher: " + discountType
             );
         };
-
-        if (unitValue.compareTo(BigDecimal.ZERO) < 0) {
-            unitValue = BigDecimal.ZERO;
-        }
 
         return unitValue.multiply(BigDecimal.valueOf(quantityPerBundle));
     }

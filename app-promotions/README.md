@@ -27,6 +27,8 @@ JWT da duoc phat hanh boi `app-core` (module chinh, so huu Auth/Users). Vi vay:
 - Neu database van loi CHECK khi tam dung voucher, chay
   `database/migrations/20261217_voucher_paused_status.sql` de chap nhan trang thai
   `PAUSED`.
+- Chay `database/migrations/20261225_voucher_bundle_registrations.sql` TRUOC khi deploy: thieu bang nay
+  thi dang ky goi va thong ke voucher bi loi.
 
 ## Chay local
 

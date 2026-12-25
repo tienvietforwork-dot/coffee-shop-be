@@ -11,7 +11,9 @@ public record VoucherResponse(Long id, String code, String voucherName, BigDecim
                               VoucherStatus status, LocalDateTime issuedAt, LocalDateTime expiresAt, String orderCode) {
     public static VoucherResponse from(VoucherDetail d) {
         return new VoucherResponse(d.getId(), d.getCode(), d.getVoucher().getName(), d.getVoucher().getDiscountValue(), d.getVoucher().getDiscountType(),
-                d.getVoucher().getMinOrderValue(), d.getStatus(), d.getIssuedAt(), d.getExpiresAt(),
+                d.getVoucher().getMinOrderValue(), 
+                d.getStatus() == VoucherStatus.ENDED ? VoucherStatus.EXPIRED : d.getStatus(), // với khách: chương trình đã kết thúc = hết hạn
+                d.getIssuedAt(), d.getExpiresAt(),
                 d.getOrder() == null ? null : d.getOrder().getOrderCode());
     }
 }

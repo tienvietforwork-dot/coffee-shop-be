@@ -1,8 +1,10 @@
 package com.coffeeshop.promotions.repository;
 
 import com.coffeeshop.promotions.entity.VoucherBundle;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -20,6 +22,10 @@ public interface VoucherBundleRepository extends JpaRepository<VoucherBundle, Lo
     @EntityGraph(attributePaths = { "voucherBundleItems", "voucherBundleItems.voucher" })
     @Query("SELECT v FROM VoucherBundle v WHERE v.id = :id")
     Optional<VoucherBundle> findByIdWithItems(@Param("id") Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT v FROM VoucherBundle v WHERE v.id = :id")
+    Optional<VoucherBundle> findByIdForUpdate(@Param("id") Long id);
 
     @Query("SELECT v.code FROM VoucherBundle v WHERE v.code LIKE :prefix")
     List<String> findCodesByPrefix(@Param("prefix") String prefix);

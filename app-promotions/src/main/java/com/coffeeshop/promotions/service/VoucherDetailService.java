@@ -119,13 +119,6 @@ public class VoucherDetailService {
 
         voucherDetail.setStatus(VoucherStatus.REVOKED);
         voucherDetailRepository.save(voucherDetail);
-
-        Voucher voucher = voucherDetail.getVoucher();
-        if (voucher != null) {
-            int currentQuantity = voucher.getQuantity() != null ? voucher.getQuantity() : 0;
-            voucher.setQuantity(currentQuantity + 1);
-            voucherRepository.save(voucher);
-        }
     }
 
     private VoucherDetail findByIdVoucherDetail(Long id) {

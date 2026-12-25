@@ -260,6 +260,9 @@
         public VoucherResponse update(Long id, VoucherRequest request) {
             Voucher voucher = get(id);
             validateRequest(request);
+            if (request.getStatus() != null && request.getStatus() != voucher.getStatus()) {
+                throw new BadRequestException("Không đổi trạng thái khi sửa voucher, hãy dùng kích hoạt / tạm dừng / kết thúc");
+            }
             boolean requestedAutoIssue = request.getAutoIssueEnabled() != null
                     ? request.getAutoIssueEnabled()
                     : Boolean.TRUE.equals(voucher.getAutoIssueEnabled());
@@ -280,20 +283,15 @@
                 throw new BadRequestException("Số lượng tối đa không được nhỏ hơn số lượt voucher đang chiếm quota (" + occupiedSlots + ")");
             }
 
-            PromotionStatus previousStatus = voucher.getStatus();
             boolean scheduleChanged = !Objects.equals(voucher.getStartDate(), request.getStartDate())
                     || !Objects.equals(voucher.getAutoIssueIntervalHours(), requestedInterval)
                     || !Objects.equals(voucher.getCustomerGroup() == null ? null : voucher.getCustomerGroup().getId(),
                             request.getCustomerGroupId());
             apply(voucher, request, customerGroup);
-            if (request.getStatus() != null) {
-                voucher.setStatus(request.getStatus());
-            }
             if (request.getAutoActivationStatus() != null) {
                 voucher.setAutoActivationStatus(request.getAutoActivationStatus());
             }
-            if (scheduleChanged || request.getAutoIssueEnabled() != null
-                    || (previousStatus != PromotionStatus.ACTIVE && voucher.getStatus() == PromotionStatus.ACTIVE)) {
+            if (scheduleChanged || request.getAutoIssueEnabled() != null) {
                 resetAutoIssueSchedule(voucher, LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")));
                 if (scheduleChanged) {
                     voucher.setAutoIssueLastCustomerId(null);
@@ -440,16 +438,7 @@
 
             LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
             if (voucher.getStatus() == PromotionStatus.DRAFT) {
-                List<VoucherDetail> unissuedDetails = voucherDetailRepository
-                        .findByVoucher_IdAndStatus(voucher.getId(), VoucherStatus.UNISSUED);
-                for (VoucherDetail detail : unissuedDetails) {
-                    detail.setStatus(VoucherStatus.ISSUED);
-                    detail.setIssuedAt(now);
-                    detail.setExpiresAt(voucher.getValidDays() == null
-                            ? null
-                            : now.plusDays(voucher.getValidDays()));
-                }
-                voucherDetailRepository.saveAll(unissuedDetails);
+                releaseUnissuedDetails(voucher, now);
             } else if (voucher.getStatus() == PromotionStatus.PAUSED) {
                 List<VoucherDetail> unissuedDetails = voucherDetailRepository
                         .findByVoucher_IdAndStatus(voucher.getId(), VoucherStatus.UNISSUED);
@@ -466,6 +455,20 @@
             voucher.setStatus(PromotionStatus.ACTIVE);
             resetAutoIssueSchedule(voucher, now);
             voucherRepository.save(voucher);
+        }
+
+        /** Voucher gán cho khách khi còn nháp: phát thật lúc kích hoạt (tay hoặc tự động), hạn dùng tính từ lúc này. */
+        private void releaseUnissuedDetails(Voucher voucher, LocalDateTime now) {
+            List<VoucherDetail> unissuedDetails = voucherDetailRepository
+                    .findByVoucher_IdAndStatus(voucher.getId(), VoucherStatus.UNISSUED);
+            for (VoucherDetail detail : unissuedDetails) {
+                detail.setStatus(VoucherStatus.ISSUED);
+                detail.setIssuedAt(now);
+                detail.setExpiresAt(voucher.getValidDays() == null
+                        ? null
+                        : now.plusDays(voucher.getValidDays()));
+            }
+            voucherDetailRepository.saveAll(unissuedDetails);
         }
 
         @Transactional
@@ -504,9 +507,10 @@
             markVoucherEnded(voucher);
         }
 
+        /** Chỉ kết thúc voucher chưa dùng; USED / EXPIRED / REVOKED giữ nguyên để còn lịch sử. */
         private void markVoucherEnded(Voucher voucher) {
-            List<VoucherDetail> voucherDetails = voucherDetailRepository.findByVoucher_IdAndStatusNot(
-                    voucher.getId(), VoucherStatus.ENDED);
+            List<VoucherDetail> voucherDetails = voucherDetailRepository.findByVoucher_IdAndStatusIn(
+                    voucher.getId(), List.of(VoucherStatus.UNISSUED, VoucherStatus.ISSUED));
             for (VoucherDetail detail : voucherDetails) {
                 detail.setStatus(VoucherStatus.ENDED);
             }
@@ -610,6 +614,7 @@
                         && voucher.getStartDate() != null
                         && !now.isBefore(voucher.getStartDate())
                         && (voucher.getEndDate() == null || !now.isAfter(voucher.getEndDate()))) {
+                    releaseUnissuedDetails(voucher, now);
                     voucher.setStatus(PromotionStatus.ACTIVE);
                     resetAutoIssueSchedule(voucher, now);
                 }
