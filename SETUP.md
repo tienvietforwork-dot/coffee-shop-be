@@ -105,6 +105,17 @@ dùng chung hàng đợi trong Neon, hai nơi cùng gửi thật có thể làm 
 Khách thấy số điện thoại của SIM. Số điện thoại và nội dung tin đi qua máy chủ sms-gate.app. Chỉ dùng cho tin về đơn hàng: gửi
 quảng cáo hoặc gửi dồn dập dễ bị nhà mạng khóa SIM.
 
+**Zalo qua Zalo Bot (tạo bằng Zalo cá nhân, không cần giấy phép hay duyệt mẫu)**
+
+1. Chạy `database/migrations/20261226_zalo_bot_links.sql` trên Neon.
+2. Trong Zalo tìm OA *Zalo Bot Manager* → **Tạo bot**, tên bắt đầu bằng `Bot`. Zalo nhắn lại Bot Token (giữ kín, lộ thì đặt lại trong Zalo Bot Creator).
+3. Trong Zalo Bot Creator sao chép **link chia sẻ** của bot (`https://...`).
+4. Trên Render đặt `ZALO_BOT_TOKEN` và `ZALO_BOT_LINK`. Khoảng 1 phút sau khi chạy, app tự đăng ký webhook với Zalo (log: `Zalo Bot: đã đặt webhook`).
+   Không chạy trên Render thì thêm `ZALO_BOT_CALLBACK_BASE` = địa chỉ https công khai của app-core.
+
+Khách đặt đơn QR / online: trang theo dõi đơn hiện QR mở bot và mã 6 số. Khách nhắn mã một lần, các đơn sau cùng số điện thoại tự
+nhận qua Zalo; chưa nối, chặn bot hoặc hết số tin trong tháng thì đi tiếp ZNS / SMS. Khách nhắn `HUY` để ngừng.
+
 **Zalo ZNS (cần Official Account và mẫu tin được duyệt)**, qua eSMS: `ESMS_MODE=production` (`sandbox`: gọi thử, không gửi),
 `ESMS_API_KEY`, `ESMS_SECRET_KEY`, `ZALO_OA_ID`; `ESMS_CALLBACK_BASE` = địa chỉ công khai mà `/api/public/...` tới được app-core và
 `ESMS_CALLBACK_TOKEN` = chuỗi ngẫu nhiên, để nhận kết quả và tự chuyển sang SMS khi Zalo không tới. Rồi nhập ID mẫu ở màn hình Mẫu tin;

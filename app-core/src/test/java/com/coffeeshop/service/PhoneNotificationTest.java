@@ -228,6 +228,6 @@ class PhoneNotificationTest {
         NotificationMessage bad = service.sendTest("0912345678");
         assertThat(bad.getStatus()).isEqualTo("FAILED");
         assertThat(bad.getError()).contains("username");
-        assertThat(service.channels()).isEqualTo(new CustomerNotificationService.Channels(true, "ANDROID", true, false));
+        assertThat(service.channels()).isEqualTo(new CustomerNotificationService.Channels(true, "ANDROID", true, false, false));
     }
 }
