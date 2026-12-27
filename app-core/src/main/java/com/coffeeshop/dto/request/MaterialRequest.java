@@ -5,6 +5,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.Digits;
 
+
 import java.math.BigDecimal;
 
 /** quantity: số lượng hiện có (để trống khi sửa = giữ nguyên); unitCost: giá vốn một đơn vị nguyên liệu. */
