@@ -6,6 +6,7 @@ import com.coffeeshop.entity.InvoiceLine;
 import com.coffeeshop.entity.Order;
 import com.coffeeshop.entity.OrderItem;
 import com.coffeeshop.entity.enums.OrderStatus;
+import com.coffeeshop.entity.enums.PaymentStatus;
 import com.coffeeshop.entity.enums.PaymentMethod;
 import com.coffeeshop.exception.BadRequestException;
 import com.coffeeshop.exception.ResourceNotFoundException;
@@ -76,14 +77,21 @@ public class InvoiceService {
 
     // ---- lập hóa đơn -------------------------------------------------------------
 
-    /** A completed order goes on the queue (once). */
+    /**
+     * A completed order goes on the queue (once). A khách bùng (NO_SHOW) order is invoiced too when the customer had
+     * already paid it in full (trả trước online): the shop keeps that money as revenue, so it needs the invoice.
+     */
     @Transactional
     public void queueFor(Order order) {
-        if (order.getStatus() != OrderStatus.COMPLETED) return;
+        boolean noShow = order.getStatus() == OrderStatus.NO_SHOW;
+        if (order.getStatus() != OrderStatus.COMPLETED && !noShow) return;
+        BigDecimal total = order.getTotalAmount().subtract(refunded(order));
+        // bùng mà chưa thu (hoặc thu thiếu): không có khoản bán nào để xuất hóa đơn
+        if (noShow && (total.signum() <= 0 || collected(order).compareTo(total) != 0)) return;
         if (invoiceRepository.findByOrderIdOrderByIdAsc(order.getId()).stream().anyMatch(i -> "ORIGINAL".equals(i.getKind()))) return;
         Invoice inv = base(order, "ORIGINAL", null, null);
         addOrderLines(inv, order);
-        totals(inv, order.getTotalAmount().subtract(refunded(order)));
+        totals(inv, total);
         invoiceRepository.save(inv);
         issueAfterCommit(inv.getId());
     }
@@ -292,6 +300,13 @@ public class InvoiceService {
                 .divide(BigDecimal.valueOf(100).add(inv.getVatRate()), 0, RoundingMode.HALF_UP).setScale(2, RoundingMode.UNNECESSARY);
         inv.setAmountBeforeTax(before);
         inv.setVatAmount(inv.getTotalAmount().subtract(before));
+    }
+
+    /** tiền thực thu: các khoản đã thanh toán trừ phần đã hoàn */
+    private static BigDecimal collected(Order order) {
+        return order.getPayments().stream()
+                .filter(p -> p.getStatus() == PaymentStatus.PAID || p.getStatus() == PaymentStatus.REFUNDED)
+                .map(p -> p.getAmount().subtract(p.getRefundAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private static BigDecimal refunded(Order order) {

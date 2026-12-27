@@ -53,4 +53,13 @@ public class Incident extends BaseEntity {
     private LocalDateTime reportedAt = LocalDateTime.now();
     @Column(name = "resolved_at")
     private LocalDateTime resolvedAt;
+    /** hành động khi xử lý: làm lại món / hoàn tiền một phần / khách bùng */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private com.coffeeshop.entity.enums.IncidentAction action;
+    @Column(name = "refund_amount", precision = 12, scale = 2)
+    private java.math.BigDecimal refundAmount;
+    /** các món làm lại, VD "2 × Latte" */
+    @Column(name = "remake_note", columnDefinition = "TEXT")
+    private String remakeNote;
 }

@@ -37,7 +37,8 @@ DECLARE
   utc      TEXT := 'Asia/Ho_Chi_Minh';
 BEGIN
   FOR d IN SELECT generate_series(now_vn::date - 29, now_vn::date, interval '1 day')::date LOOP
-    FOR t IN SELECT id, capacity, area FROM dining_tables WHERE NOT del_flag AND status <> 'INACTIVE' ORDER BY id LOOP
+    FOR t IN SELECT d.id, d.capacity, a.name AS area FROM dining_tables d LEFT JOIN table_areas a ON a.id = d.area_id
+             WHERE NOT d.del_flag AND d.status <> 'INACTIVE' ORDER BY d.id LOOP
       -- cuối tuần đông hơn
       n := 1 + floor(random() * (CASE WHEN extract(isodow FROM d) >= 6 THEN 5 ELSE 3 END))::INT;
       FOR i IN 1..n LOOP

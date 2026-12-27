@@ -57,6 +57,30 @@ public class DeliveryController {
         return feeService.suggest(q, ward, province);
     }
 
+    /** chữ → điểm trên bản đồ (bản đồ nhỏ ở ô địa chỉ tự định vị); không tìm thấy: 204 */
+    @GetMapping("/api/public/geocode")
+    public org.springframework.http.ResponseEntity<GeoPoint> geocode(@RequestParam String q) {
+        var loc = feeService.geocodeOrNull(q);
+        return loc == null ? org.springframework.http.ResponseEntity.noContent().build()
+                : org.springframework.http.ResponseEntity.ok(new GeoPoint(loc.point().lat(), loc.point().lng(), loc.precision().name(), null));
+    }
+
+    /** khách chấm điểm trên bản đồ → địa chỉ chữ để tự điền (address null khi bản đồ không biết) */
+    @GetMapping("/api/public/reverse-geocode")
+    public GeoPoint reverse(@RequestParam double lat, @RequestParam double lng) {
+        String address = null;
+        try {
+            address = feeService.reverse(lat, lng);
+        } catch (RuntimeException e) {
+            // dịch vụ bản đồ lỗi: khách tự gõ địa chỉ, vẫn giữ điểm đã chấm
+        }
+        return new GeoPoint(lat, lng, "ADDRESS", address);
+    }
+
+    /** {@code precision}: ADDRESS (đúng số nhà / điểm chấm), WARD / PROVINCE (gần đúng: trung tâm phường / tỉnh) */
+    public record GeoPoint(double lat, double lng, String precision, String address) {
+    }
+
     @GetMapping("/api/delivery-settings")
     @PreAuthorize(Perm.CAN_DELIVERY_ZONES)
     public DeliveryFeeService.Settings settings() {

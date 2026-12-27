@@ -45,15 +45,19 @@ public class CrmCustomerProgramsService {
         Map<String, Object> program = referralProgram();
         if (!Boolean.TRUE.equals(program.get("active"))) return Map.of("active", false);
         var existing = jdbc.queryForList("select code from crm_referral_codes where customer_id=?", String.class, customerId);
-        if (!existing.isEmpty()) return referralCodeResponse(program, existing.get(0));
+        if (!existing.isEmpty()) return referralCodeResponse(program, customerId, existing.get(0));
         for (int attempt = 0; attempt < 5; attempt++) {
             String code = "CF" + randomCode(8);
+            Boolean aliasCollision = jdbc.queryForObject(
+                    "select exists(select 1 from crm_referral_code_aliases where upper(code)=upper(?))",
+                    Boolean.class, code);
+            if (Boolean.TRUE.equals(aliasCollision)) continue;
             try {
                 jdbc.update("insert into crm_referral_codes(customer_id, code) values (?, ?)", customerId, code);
-                return referralCodeResponse(program, code);
+                return referralCodeResponse(program, customerId, code);
             } catch (org.springframework.dao.DuplicateKeyException ignored) {
                 var raced = jdbc.queryForList("select code from crm_referral_codes where customer_id=?", String.class, customerId);
-                if (!raced.isEmpty()) return referralCodeResponse(program, raced.get(0));
+                if (!raced.isEmpty()) return referralCodeResponse(program, customerId, raced.get(0));
             }
         }
         throw new IllegalStateException("Không tạo được mã giới thiệu, vui lòng thử lại");
@@ -64,15 +68,21 @@ public class CrmCustomerProgramsService {
         long referredId = customerId(principal);
         String code = rawCode.trim().toUpperCase(Locale.ROOT);
         if (!Boolean.TRUE.equals(referralProgram().get("active"))) throw new IllegalArgumentException("Chương trình giới thiệu hiện đang tạm dừng");
-        Map<String, Object> referralCode = jdbc.query("select id, customer_id as \"customerId\" from crm_referral_codes where code=?",
-                rs -> rs.next() ? Map.of("id", rs.getLong("id"), "customerId", rs.getLong("customerId")) : null, code);
+        Map<String, Object> referralCode = jdbc.query("""
+                select source_referral_code_id as id, customer_id as "customerId"
+                from crm_referral_code_aliases where upper(code)=upper(?)
+                """, rs -> rs.next() ? Map.of("id", rs.getLong("id"), "customerId", rs.getLong("customerId")) : null, code);
+        if (referralCode == null) {
+            referralCode = jdbc.query("select id, customer_id as \"customerId\" from crm_referral_codes where upper(code)=upper(?)",
+                    rs -> rs.next() ? Map.of("id", rs.getLong("id"), "customerId", canonicalCustomerId(rs.getLong("customerId"))) : null, code);
+        }
         if (referralCode == null) throw new CrmNotFoundException("Mã giới thiệu không hợp lệ");
         long referrerId = ((Number) referralCode.get("customerId")).longValue();
         long codeId = ((Number) referralCode.get("id")).longValue();
         if (referrerId == referredId) throw new IllegalArgumentException("Bạn không thể tự nhập mã giới thiệu của mình");
         Boolean hasCompletedOrder = jdbc.queryForObject("select exists(select 1 from orders where customer_id=? and status='COMPLETED' and del_flag=false)", Boolean.class, referredId);
         if (Boolean.TRUE.equals(hasCompletedOrder)) throw new IllegalArgumentException("Mã giới thiệu chỉ áp dụng trước đơn hàng hoàn tất đầu tiên");
-        Boolean alreadyReferred = jdbc.queryForObject("select exists(select 1 from crm_referrals where referred_customer_id=?)", Boolean.class, referredId);
+        Boolean alreadyReferred = jdbc.queryForObject("select exists(select 1 from crm_referrals where public.crm_canonical_customer_id(referred_customer_id)=?)", Boolean.class, referredId);
         if (Boolean.TRUE.equals(alreadyReferred)) throw new IllegalArgumentException("Tài khoản này đã được ghi nhận trong chương trình giới thiệu");
         Long id = jdbc.queryForObject("insert into crm_referrals(referral_code_id, referrer_customer_id, referred_customer_id) values (?, ?, ?) returning id",
                 Long.class, codeId, referrerId, referredId);
@@ -86,13 +96,13 @@ public class CrmCustomerProgramsService {
                 select r.id, r.status, r.referrer_reward_points as "referrerRewardPoints",
                        r.referred_reward_points as "referredRewardPoints", r.resolution_note as "resolutionNote",
                        r.reviewed_by as "reviewedBy", r.reviewed_at as "reviewedAt", r.created_at as "createdAt",
-                       r.referrer_customer_id as "referrerCustomerId", ref.full_name as "referrerName", ref.phone as "referrerPhone",
-                       r.referred_customer_id as "referredCustomerId", rec.full_name as "referredName", rec.phone as "referredPhone",
+                       public.crm_canonical_customer_id(r.referrer_customer_id) as "referrerCustomerId", ref.full_name as "referrerName", ref.phone as "referrerPhone",
+                       public.crm_canonical_customer_id(r.referred_customer_id) as "referredCustomerId", rec.full_name as "referredName", rec.phone as "referredPhone",
                        r.referral_code_id as "referralCodeId", code.code,
-                       exists(select 1 from orders o where o.customer_id=r.referred_customer_id and o.status='COMPLETED' and o.del_flag=false) as "hasCompletedOrder"
+                       exists(select 1 from orders o where o.customer_id=public.crm_canonical_customer_id(r.referred_customer_id) and o.status='COMPLETED' and o.del_flag=false) as "hasCompletedOrder"
                 from crm_referrals r
-                join customers ref on ref.id=r.referrer_customer_id
-                join customers rec on rec.id=r.referred_customer_id
+                join customers ref on ref.id=public.crm_canonical_customer_id(r.referrer_customer_id)
+                join customers rec on rec.id=public.crm_canonical_customer_id(r.referred_customer_id)
                 join crm_referral_codes code on code.id=r.referral_code_id
                 order by r.created_at desc, r.id desc limit 1000
                 """);
@@ -111,8 +121,15 @@ public class CrmCustomerProgramsService {
             auditReferral(referral, "REFERRAL_REJECTED", referralId);
             return referralById(referralId);
         }
-        long referrerId = ((Number) referral.get("referrerCustomerId")).longValue();
-        long referredId = ((Number) referral.get("referredCustomerId")).longValue();
+        long referrerId = canonicalCustomerId(((Number) referral.get("referrerCustomerId")).longValue());
+        long referredId = canonicalCustomerId(((Number) referral.get("referredCustomerId")).longValue());
+        if (referrerId == referredId) {
+            String mergeNote = "Không trao thưởng: hai hồ sơ giới thiệu đã được gộp thành cùng một khách hàng.";
+            jdbc.update("update crm_referrals set status='REJECTED', resolution_note=?, reviewed_by=?, reviewed_at=current_timestamp where id=?",
+                    mergeNote, actor(), referralId);
+            auditService.record(referrerId, "REFERRAL_REJECTED_AFTER_MERGE", "CRM_REFERRAL", Map.of("referralId", referralId));
+            return referralById(referralId);
+        }
         Boolean completed = jdbc.queryForObject("select exists(select 1 from orders where customer_id=? and status='COMPLETED' and del_flag=false)", Boolean.class, referredId);
         if (!Boolean.TRUE.equals(completed)) throw new IllegalArgumentException("Chưa thể xác nhận: khách được giới thiệu chưa có đơn hàng hoàn tất");
         Map<String, Object> settings = referralProgram();
@@ -137,12 +154,12 @@ public class CrmCustomerProgramsService {
                 from crm_referrals
                 """);
         List<Map<String, Object>> topReferrers = jdbc.queryForList("""
-                select r.referrer_customer_id as "customerId", c.full_name as "customerName", c.phone,
+                select public.crm_canonical_customer_id(r.referrer_customer_id) as "customerId", c.full_name as "customerName", c.phone,
                        count(*) as "referralCount", count(*) filter (where r.status='REWARDED') as "rewardedCount",
                        coalesce(sum(r.referrer_reward_points),0) as "rewardPoints"
-                from crm_referrals r join customers c on c.id=r.referrer_customer_id
-                group by r.referrer_customer_id, c.full_name, c.phone
-                order by count(*) filter (where r.status='REWARDED') desc, count(*) desc, r.referrer_customer_id
+                from crm_referrals r join customers c on c.id=public.crm_canonical_customer_id(r.referrer_customer_id)
+                group by public.crm_canonical_customer_id(r.referrer_customer_id), c.full_name, c.phone
+                order by count(*) filter (where r.status='REWARDED') desc, count(*) desc, public.crm_canonical_customer_id(r.referrer_customer_id)
                 limit 20
                 """);
         return Map.of("summary", summary, "topReferrers", topReferrers);
@@ -154,8 +171,9 @@ public class CrmCustomerProgramsService {
         return jdbc.queryForList("""
                 select r.id, r.status, r.created_at as "createdAt", r.referrer_reward_points as "referrerRewardPoints",
                        r.referred_reward_points as "referredRewardPoints", ref.full_name as "referrerName"
-                from crm_referrals r join customers ref on ref.id=r.referrer_customer_id
-                where r.referred_customer_id=? or r.referrer_customer_id=? order by r.created_at desc
+                from crm_referrals r join customers ref on ref.id=public.crm_canonical_customer_id(r.referrer_customer_id)
+                where public.crm_canonical_customer_id(r.referred_customer_id)=?
+                   or public.crm_canonical_customer_id(r.referrer_customer_id)=? order by r.created_at desc
                 """, customerId, customerId);
     }
 
@@ -170,12 +188,13 @@ public class CrmCustomerProgramsService {
 
     private Map<String, Object> referralById(Long id) {
         return jdbc.queryForMap("""
-                select r.id, r.status, r.referrer_customer_id as "referrerCustomerId", ref.full_name as "referrerName", ref.phone as "referrerPhone",
-                       r.referred_customer_id as "referredCustomerId", rec.full_name as "referredName", rec.phone as "referredPhone",
+                select r.id, r.status, public.crm_canonical_customer_id(r.referrer_customer_id) as "referrerCustomerId", ref.full_name as "referrerName", ref.phone as "referrerPhone",
+                       public.crm_canonical_customer_id(r.referred_customer_id) as "referredCustomerId", rec.full_name as "referredName", rec.phone as "referredPhone",
                        code.code, r.referrer_reward_points as "referrerRewardPoints", r.referred_reward_points as "referredRewardPoints",
                        r.resolution_note as "resolutionNote", r.reviewed_by as "reviewedBy", r.reviewed_at as "reviewedAt", r.created_at as "createdAt"
-                from crm_referrals r join customers ref on ref.id=r.referrer_customer_id
-                join customers rec on rec.id=r.referred_customer_id join crm_referral_codes code on code.id=r.referral_code_id where r.id=?
+                from crm_referrals r join customers ref on ref.id=public.crm_canonical_customer_id(r.referrer_customer_id)
+                join customers rec on rec.id=public.crm_canonical_customer_id(r.referred_customer_id)
+                join crm_referral_codes code on code.id=r.referral_code_id where r.id=?
                 """, id);
     }
 
@@ -186,7 +205,8 @@ public class CrmCustomerProgramsService {
     }
 
     private void auditReferral(Map<String, Object> referral, String action, Long id) {
-        auditService.recordMany(List.of(((Number) referral.get("referrerCustomerId")).longValue(), ((Number) referral.get("referredCustomerId")).longValue()), action, "CRM_REFERRAL", Map.of("referralId", id));
+        auditService.recordMany(List.of(canonicalCustomerId(((Number) referral.get("referrerCustomerId")).longValue()),
+                canonicalCustomerId(((Number) referral.get("referredCustomerId")).longValue())), action, "CRM_REFERRAL", Map.of("referralId", id));
     }
 
     private String randomCode(int length) {
@@ -195,9 +215,23 @@ public class CrmCustomerProgramsService {
         return code.toString();
     }
 
-    private Map<String, Object> referralCodeResponse(Map<String, Object> program, String code) {
-        return Map.of("active", true, "code", code, "programName", program.get("name"),
-                "referrerRewardPoints", program.get("referrerRewardPoints"), "referredRewardPoints", program.get("referredRewardPoints"));
+    private Map<String, Object> referralCodeResponse(Map<String, Object> program, long customerId, String code) {
+        List<String> alternatives = jdbc.queryForList(
+                "select code from crm_referral_code_aliases where customer_id=? order by created_at, code",
+                String.class, customerId);
+        Map<String, Object> response = new java.util.LinkedHashMap<>();
+        response.put("active", true);
+        response.put("code", code);
+        response.put("alternativeCodes", alternatives);
+        response.put("programName", program.get("name"));
+        response.put("referrerRewardPoints", program.get("referrerRewardPoints"));
+        response.put("referredRewardPoints", program.get("referredRewardPoints"));
+        return response;
+    }
+
+    private long canonicalCustomerId(long customerId) {
+        Long canonical = jdbc.queryForObject("select public.crm_canonical_customer_id(?)", Long.class, customerId);
+        return canonical == null ? customerId : canonical;
     }
 
     private String trimToNull(String value) { return value == null || value.isBlank() ? null : value.trim(); }

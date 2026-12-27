@@ -113,8 +113,11 @@ public class CustomerController {
     @PostMapping("/{id}/merge")
     @Operation(summary = "Gộp hồ sơ khách hàng trùng")
     public ResponseEntity<CustomerMergeResponse> merge(@PathVariable Long id, @RequestParam Long duplicateId) {
-        customer360Service.mergeCustomers(id, duplicateId);
-        return ResponseEntity.ok(new CustomerMergeResponse("Đã gộp hồ sơ " + duplicateId + " vào " + id));
+        Long canonicalId = customer360Service.mergeCustomers(id, duplicateId);
+        Long mergedId = canonicalId.equals(id) ? duplicateId : id;
+        return ResponseEntity.ok(new CustomerMergeResponse("Đã gộp hồ sơ #" + mergedId + " vào hồ sơ chính #" + canonicalId
+                + ". Hệ thống ưu tiên tài khoản hoạt động được tạo gần nhất; nếu không có tài khoản hoạt động, ưu tiên hồ sơ tạo gần nhất. "
+                + "Nếu có nhiều tài khoản hoạt động, chỉ tài khoản được giữ làm chính tiếp tục đăng nhập được."));
     }
 
     @GetMapping("/{customerId}/addresses")

@@ -22,13 +22,15 @@ public class CustomerService {
 
     private final CustomerRepository customerRepository;
     private final CustomerAddressRepository addressRepository;
+    private final com.coffeeshop.repository.OrderRepository orderRepository;
 
     @Transactional(readOnly = true)
     public CustomerLookupResponse lookup(String phone) {
         Customer customer = customerRepository.findByPhone(phone.trim())
                 .orElseThrow(() -> new ResourceNotFoundException("Chưa có khách hàng với số " + phone));
         return CustomerLookupResponse.from(customer,
-                addressRepository.findByCustomerIdAndDelFlagFalseOrderByDefaultAddressDescIdDesc(customer.getId()));
+                addressRepository.findByCustomerIdAndDelFlagFalseOrderByDefaultAddressDescIdDesc(customer.getId()),
+                orderRepository.countByCustomerIdAndStatus(customer.getId(), com.coffeeshop.entity.enums.OrderStatus.NO_SHOW));
     }
 
     /**
@@ -37,7 +39,7 @@ public class CustomerService {
      */
     @Transactional
     public CustomerAddress saveMyAddress(Long customerId, Long id, String label, String recipientName, String recipientPhone,
-                                         String address, boolean makeDefault) {
+                                         String address, boolean makeDefault, Double lat, Double lng) {
         if (customerId == null) throw new BadRequestException("Đăng nhập để lưu địa chỉ");
         java.util.List<CustomerAddress> mine = addressRepository.findByCustomerIdAndDelFlagFalseOrderByDefaultAddressDescIdDesc(customerId);
         CustomerAddress a = id == null ? CustomerAddress.builder().customer(byId(customerId)).build() : own(customerId, id);
@@ -45,6 +47,8 @@ public class CustomerService {
         a.setRecipientName(recipientName.trim());
         a.setRecipientPhone(recipientPhone.trim());
         a.setAddress(address.trim());
+        a.setLat(lat);
+        a.setLng(lng);
         if (makeDefault || mine.isEmpty() || (id == null && mine.stream().noneMatch(CustomerAddress::isDefaultAddress))) {
             mine.stream().filter(x -> !x.getId().equals(id)).forEach(x -> x.setDefaultAddress(false));
             a.setDefaultAddress(true);
@@ -116,6 +120,10 @@ public class CustomerService {
         for (CustomerAddress a : saved) {
             if (a.getAddress().trim().equalsIgnoreCase(addr) && a.getRecipientName().trim().equalsIgnoreCase(name)
                     && a.getRecipientPhone().trim().equals(phone)) {
+                if (delivery.lat() != null && delivery.lng() != null) { // khách chấm lại điểm trên bản đồ
+                    a.setLat(delivery.lat());
+                    a.setLng(delivery.lng());
+                }
                 return a;
             }
         }
@@ -126,6 +134,7 @@ public class CustomerService {
                 .recipientName(delivery.recipientName().trim())
                 .recipientPhone(delivery.recipientPhone().trim())
                 .address(delivery.address().trim())
+                .lat(delivery.lat()).lng(delivery.lng())
                 .defaultAddress(first)
                 .build());
     }

@@ -27,6 +27,9 @@ public class Order extends BaseEntity {
     private Long id;
     @Column(name = "order_code", nullable = false, unique = true, length = 30)
     private String orderCode;
+    /** số thứ tự trong ngày: đơn đầu tiên của ngày là 1 (gọi số, in phiếu / tem / hóa đơn) */
+    @Column(name = "daily_no")
+    private Integer dailyNo;
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "customer_id")
     private Customer customer;

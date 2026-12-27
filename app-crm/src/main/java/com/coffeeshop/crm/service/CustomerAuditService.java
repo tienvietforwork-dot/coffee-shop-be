@@ -41,9 +41,37 @@ public class CustomerAuditService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> forCustomer(Long customerId) {
         return jdbcTemplate.queryForList("""
-                select id, actor, action, source, details, created_at as \"createdAt\"
-                from crm_customer_audit_logs where customer_id = ? order by created_at desc, id desc limit 500
-                """, customerId);
+                with related_logs as (
+                    select l.*, row_number() over (
+                        partition by l.actor, l.action, l.source, l.details, l.created_at order by l.id
+                    ) as duplicate_number
+                    from crm_customer_audit_logs l
+                    where l.customer_id = public.crm_canonical_customer_id(?)
+                       or l.customer_id in (select merged_customer_id from crm_customer_merge_aliases
+                                            where canonical_customer_id = public.crm_canonical_customer_id(?))
+                )
+                select l.id, l.actor, l.action, l.source,
+                       case when l.action = 'CUSTOMER_MERGED' then
+                           jsonb_strip_nulls(jsonb_build_object(
+                               'primaryCustomerName', primary_customer.full_name,
+                               'mergedCustomerName', merged_customer.full_name
+                           )) || coalesce(l.details, '{}'::jsonb)
+                           else l.details end as details,
+                       l.created_at as \"createdAt\"
+                from related_logs l
+                left join customers primary_customer
+                    on l.action = 'CUSTOMER_MERGED'
+                   and primary_customer.id = case
+                       when coalesce(l.details->>'primaryCustomerId', '') ~ '^[0-9]+$'
+                       then (l.details->>'primaryCustomerId')::bigint end
+                left join customers merged_customer
+                    on l.action = 'CUSTOMER_MERGED'
+                   and merged_customer.id = case
+                       when coalesce(l.details->>'mergedCustomerId', '') ~ '^[0-9]+$'
+                       then (l.details->>'mergedCustomerId')::bigint end
+                where l.duplicate_number = 1
+                order by l.created_at desc, l.id desc limit 500
+                """, customerId, customerId);
     }
 
     @Transactional(readOnly = true)

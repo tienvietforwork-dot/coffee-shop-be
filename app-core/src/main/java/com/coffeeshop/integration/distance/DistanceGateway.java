@@ -73,6 +73,24 @@ public class DistanceGateway {
         return p;
     }
 
+    /**
+     * Toạ độ → địa chỉ dạng "số nhà đường, phường / xã, tỉnh / thành" (khách chấm điểm trên bản đồ). Null khi bản đồ không
+     * biết hoặc chạy giả lập. Điểm này được nhớ cho địa chỉ trả về: tính km dùng đúng điểm khách chấm.
+     */
+    public String reverse(Point p) {
+        String address = switch (provider()) {
+            case "simulated" -> null;
+            case "google" -> googleReverse(p);
+            case "goong" -> goongReverse(p);
+            default -> osmReverse(p);
+        };
+        if (address != null && !address.isBlank()) {
+            if (geocodeCache.size() > CACHE_MAX) geocodeCache.clear();
+            geocodeCache.put(norm(address), p);
+        }
+        return address;
+    }
+
     /** quãng đường đi xe máy từ {@code from} tới {@code to} */
     public Route route(Point from, Point to) {
         String key = String.format(Locale.ROOT, "%.5f,%.5f>%.5f,%.5f", from.lat(), from.lng(), to.lat(), to.lng());
@@ -381,6 +399,60 @@ public class DistanceGateway {
             }
         }
         return null;
+    }
+
+    private String osmReverse(Point p) {
+        throttleNominatim();
+        JsonNode r = getJson(UriComponentsBuilder.fromHttpUrl(props.getNominatimUrl() + "/reverse")
+                .queryParam("format", "jsonv2").queryParam("lat", p.lat()).queryParam("lon", p.lng())
+                .queryParam("zoom", 18).queryParam("addressdetails", 1).queryParam("accept-language", "vi").encode().build().toUri());
+        JsonNode a = r.path("address");
+        if (a.isMissingNode()) return null;
+        String street = String.join(" ", java.util.stream.Stream.of(text(a, "house_number"), text(a, "road"))
+                .filter(s -> s != null).toList());
+        if (street.isBlank()) street = java.util.Objects.requireNonNullElse(firstText(r, "name"), "");
+        String ward = firstOf(a, "quarter", "suburb", "village", "town", "neighbourhood");
+        String province = firstOf(a, "city", "state", "province");
+        return joinParts(street, ward, province);
+    }
+
+    private String googleReverse(Point p) {
+        JsonNode r = getJson(UriComponentsBuilder.fromHttpUrl("https://maps.googleapis.com/maps/api/geocode/json")
+                .queryParam("latlng", p.lat() + "," + p.lng()).queryParam("language", "vi")
+                .queryParam("key", props.getGoogleApiKey()).encode().build().toUri());
+        return shortAddress(r.path("results").path(0).path("formatted_address").asText(null));
+    }
+
+    private String goongReverse(Point p) {
+        JsonNode r = getJson(UriComponentsBuilder.fromHttpUrl(props.getGoongBaseUrl() + "/Geocode")
+                .queryParam("latlng", p.lat() + "," + p.lng()).queryParam("api_key", props.getGoongApiKey()).encode().build().toUri());
+        return shortAddress(r.path("results").path(0).path("formatted_address").asText(null));
+    }
+
+    private static String text(JsonNode n, String field) {
+        String v = n.path(field).asText("").trim();
+        return v.isEmpty() ? null : v;
+    }
+
+    private static String firstText(JsonNode n, String field) {
+        return text(n, field);
+    }
+
+    private static String firstOf(JsonNode n, String... fields) {
+        for (String f : fields) if (text(n, f) != null) return text(n, f);
+        return null;
+    }
+
+    private static String joinParts(String... parts) {
+        String s = String.join(", ", java.util.Arrays.stream(parts).filter(x -> x != null && !x.isBlank()).toList());
+        return s.isBlank() ? null : s;
+    }
+
+    /** bỏ đuôi ", Việt Nam" / mã bưu chính của địa chỉ đầy đủ */
+    private static String shortAddress(String full) {
+        if (full == null) return null;
+        String s = full.replaceAll(",\\s*(Việt Nam|Vietnam)\\s*$", "").replaceAll(",\\s*\\d{5,6}\\s*(?=,|$)", "").trim();
+        return s.isEmpty() ? null : s;
     }
 
     /** đường đi xe qua lần lượt các điểm: đường vẽ trên bản đồ + tổng km / phút */

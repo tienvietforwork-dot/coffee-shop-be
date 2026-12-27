@@ -12,4 +12,8 @@ public interface DiningTableRepository extends JpaRepository<DiningTable, Long> 
     Optional<DiningTable> findByQrCode(String qrCode);
 
     boolean existsByTableNo(String tableNo);
+
+    List<DiningTable> findByTableFloorId(Long floorId);
+
+    List<DiningTable> findByTableAreaId(Long areaId);
 }

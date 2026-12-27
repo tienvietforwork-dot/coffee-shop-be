@@ -113,7 +113,8 @@ public class TableStatsService {
                 closed = oClosed;
                 revenue = BigDecimal.ZERO;
             }
-            if (o.status() == OrderStatus.COMPLETED) revenue = revenue.add(o.total());
+            // doanh thu thực thu: đơn hoàn tất / khách bùng, phần đã thu trừ phần đã hoàn
+            if (o.status() == OrderStatus.COMPLETED || o.status() == OrderStatus.NO_SHOW) revenue = revenue.add(o.total());
         }
         if (start != null) out.add(new Session(start, end, closed && end != null, revenue));
         return out;

@@ -61,7 +61,7 @@ public class CustomerAnalyticsService {
             String sql,
             MapSqlParameterSource params
     ) {
-        return jdbc.queryForList(sql, params);
+        return jdbc.queryForList(RevenueSql.expand(sql), params);
     }
 
     // ==========================================
@@ -87,12 +87,12 @@ public class CustomerAnalyticsService {
                     )::bigint AS buyers,
 
                     coalesce(
-                        sum(o.total_amount),
+                        sum(net_paid(o)),
                         0
                     ) AS revenue,
 
                     coalesce(
-                        round(avg(o.total_amount), 2),
+                        round(avg(net_paid(o)), 2),
                         0
                     ) AS avg_order_value
 
@@ -132,12 +132,12 @@ public class CustomerAnalyticsService {
                     count(o.id)::bigint AS orders,
 
                     coalesce(
-                        sum(o.total_amount),
+                        sum(net_paid(o)),
                         0
                     ) AS total_spent,
 
                     coalesce(
-                        round(avg(o.total_amount), 2),
+                        round(avg(net_paid(o)), 2),
                         0
                     ) AS avg_order_value,
 
@@ -201,12 +201,12 @@ public class CustomerAnalyticsService {
                     )::bigint AS buying_customers,
 
                     coalesce(
-                        sum(o.total_amount),
+                        sum(net_paid(o)),
                         0
                     ) AS revenue,
 
                     coalesce(
-                        round(avg(o.total_amount), 2),
+                        round(avg(net_paid(o)), 2),
                         0
                     ) AS avg_order_value
 
@@ -345,7 +345,7 @@ public class CustomerAnalyticsService {
 
         report.put(
                 "note",
-                "Chỉ tính đơn COMPLETED; "
+                "Chỉ tính đơn COMPLETED, doanh thu = tiền thực thu (đã trừ hoàn); "
                         + "nhóm khách có thể chồng lấn; "
                         + "danh sách chi tiêu giới hạn top 500."
         );

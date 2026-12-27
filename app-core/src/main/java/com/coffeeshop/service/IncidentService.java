@@ -6,6 +6,9 @@ import com.coffeeshop.dto.response.IncidentResponse;
 import com.coffeeshop.dto.response.VoucherOptionResponse;
 import com.coffeeshop.entity.Incident;
 import com.coffeeshop.entity.Order;
+import com.coffeeshop.entity.OrderItem;
+import com.coffeeshop.entity.enums.IncidentAction;
+import com.coffeeshop.entity.enums.OrderStatus;
 import com.coffeeshop.entity.Voucher;
 import com.coffeeshop.entity.VoucherDetail;
 import com.coffeeshop.entity.enums.IncidentStatus;
@@ -22,11 +25,17 @@ import org.springframework.transaction.annotation.Transactional;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.List;
 
 /**
  * Sự cố đơn hàng; khi cần đền bù, phát voucher của một loại đã chọn cho khách (một sự cố có thể có nhiều voucher).
  * Mỗi voucher phát ra giữ 1 lượt của loại đó; không đủ lượt thì không phát.
+ * Khi xử lý có thể kèm một hành động ({@link IncidentAction}): làm lại món (đổ / làm sai: trừ thêm nguyên liệu, ghi
+ * hao hụt), hoàn tiền một phần (giảm doanh thu), hoặc khách bùng (không tính doanh thu, nguyên liệu ghi hao hụt).
  */
 @Service
 @RequiredArgsConstructor
@@ -40,6 +49,7 @@ public class IncidentService {
     private final VoucherDetailRepository voucherDetailRepository;
     private final OrderService orderService;
     private final StaffService staffService;
+    private final StockService stockService;
 
     @Transactional(readOnly = true)
     public List<IncidentResponse> findAll() {
@@ -87,6 +97,7 @@ public class IncidentService {
             incident.setResolution(request.resolution().trim());
             incident.setStatus(IncidentStatus.RESOLVED);
             incident.setResolvedAt(now);
+            act(incident, request);
         }
 
         List<VoucherDetail> vouchers = new ArrayList<>();
@@ -116,6 +127,51 @@ public class IncidentService {
         }
         return IncidentResponse.from(incident, vouchers.isEmpty() ? voucherDetailRepository.findByIncidentId(id) : vouchers);
     }
+
+    /** hành động kèm khi xử lý sự cố lần đầu */
+    private void act(Incident incident, IncidentResolveRequest request) {
+        IncidentAction action = request.action() == null ? IncidentAction.NONE : request.action();
+        incident.setAction(action);
+        Order order = incident.getOrder();
+        String tag = "Sự cố #" + incident.getId();
+        switch (action) {
+            case NONE -> { }
+            case REMAKE -> {
+                if (!MADE.contains(order.getStatus())) throw new BadRequestException("Đơn chưa pha — không cần làm lại món");
+                if (request.remakeItems() == null || request.remakeItems().isEmpty()) {
+                    throw new BadRequestException("Chọn món và số ly cần làm lại");
+                }
+                Map<Long, OrderItem> items = new HashMap<>();
+                order.getItems().forEach(i -> items.put(i.getId(), i));
+                List<OrderItem> lines = new ArrayList<>();
+                List<String> names = new ArrayList<>();
+                for (var r : request.remakeItems()) {
+                    OrderItem item = items.get(r.orderItemId());
+                    if (item == null) throw new BadRequestException("Món không thuộc đơn " + order.getOrderCode());
+                    int qty = r.quantity() == null ? 1 : r.quantity();
+                    if (qty > item.getQuantity()) {
+                        throw new BadRequestException("%s chỉ có %d ly trong đơn".formatted(item.getCoffee().getName(), item.getQuantity()));
+                    }
+                    lines.add(OrderItem.builder().coffee(item.getCoffee()).quantity(qty).build());
+                    names.add(qty + " × " + item.getCoffee().getName());
+                }
+                String summary = String.join(", ", names);
+                stockService.remake(order, lines, tag + ": làm lại " + summary);
+                incident.setRemakeNote(summary);
+                orderService.note(order, "Làm lại " + summary + " (" + tag + ")");
+            }
+            case REFUND -> {
+                orderService.refundOrder(order, request.refundAmount());
+                incident.setRefundAmount(request.refundAmount());
+                orderService.note(order, "Hoàn " + request.refundAmount().stripTrailingZeros().toPlainString() + "đ (" + tag + ")");
+            }
+            case NO_SHOW -> orderService.markNoShow(order.getId(), tag + ": " + request.resolution().trim());
+        }
+    }
+
+    /** đơn đã pha (có đồ để làm lại) */
+    private static final Set<OrderStatus> MADE = EnumSet.of(OrderStatus.PREPARING, OrderStatus.READY,
+            OrderStatus.DELIVERING, OrderStatus.COMPLETED);
 
     private long remaining(Voucher voucher, LocalDateTime now) {
         return Math.max(0, voucher.slots() - voucherDetailRepository.countTakenSlots(voucher.getId(), now));

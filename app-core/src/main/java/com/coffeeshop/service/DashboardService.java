@@ -34,6 +34,7 @@ public class DashboardService {
     private final OrderItemRepository orderItemRepository;
     private final ShiftAssignmentRepository assignmentRepository;
     private final CashShiftService cashShiftService;
+    private final MaterialBatchService materialBatchService;
     private final EntityManager em;
 
     @Transactional(readOnly = true)
@@ -66,22 +67,45 @@ public class DashboardService {
                                sum(case when o.status = com.coffeeshop.entity.enums.OrderStatus.COMPLETED then 1 else 0 end),
                                sum(case when o.status in (com.coffeeshop.entity.enums.OrderStatus.CANCELLED,
                                                          com.coffeeshop.entity.enums.OrderStatus.REJECTED) then 1 else 0 end),
-                               coalesce(sum(case when o.status = com.coffeeshop.entity.enums.OrderStatus.COMPLETED then o.totalAmount end), 0)
+                               0
                         from Order o where o.orderedAt >= :from and o.orderedAt < :to""", Object[].class)
                 .setParameter("from", from).setParameter("to", to).getSingleResult();
         long orders = num(r[0]), completed = num(r[1]), cancelled = num(r[2]);
-        BigDecimal revenue = new BigDecimal(String.valueOf(r[3]));
+        // doanh thu thực thu: đơn hoàn tất / khách bùng, tiền đã thu trừ phần đã hoàn (không tính khoản không thu được)
+        BigDecimal revenue = new BigDecimal(String.valueOf(em.createQuery("""
+                        select coalesce(sum(p.amount - p.refundAmount), 0)
+                        from Payment p join p.order o
+                        where o.status in (com.coffeeshop.entity.enums.OrderStatus.COMPLETED, com.coffeeshop.entity.enums.OrderStatus.NO_SHOW)
+                          and p.status in (com.coffeeshop.entity.enums.PaymentStatus.PAID, com.coffeeshop.entity.enums.PaymentStatus.REFUNDED)
+                          and o.orderedAt >= :from and o.orderedAt < :to""", Object.class)
+                .setParameter("from", from).setParameter("to", to).getSingleResult()));
         return new Kpi(orders, completed, cancelled, revenue,
                 completed == 0 ? BigDecimal.ZERO : revenue.divide(BigDecimal.valueOf(completed), 0, RoundingMode.HALF_UP));
     }
 
     private List<ChannelStat> channels(LocalDateTime from, LocalDateTime to) {
         return em.createQuery("""
-                        select o.channel, count(o),
-                               coalesce(sum(case when o.status = com.coffeeshop.entity.enums.OrderStatus.COMPLETED then o.totalAmount end), 0)
+                        select o.channel, count(o)
                         from Order o where o.orderedAt >= :from and o.orderedAt < :to group by o.channel""", Object[].class)
                 .setParameter("from", from).setParameter("to", to).getResultList().stream()
-                .map(r -> new ChannelStat(String.valueOf(r[0]), num(r[1]), new BigDecimal(String.valueOf(r[2])))).toList();
+                .map(r -> new ChannelStat(String.valueOf(r[0]), num(r[1]), revenueByChannel(from, to).getOrDefault(String.valueOf(r[0]), BigDecimal.ZERO)))
+                .toList();
+    }
+
+    /** doanh thu thực thu theo kênh (xem {@link #kpi}) */
+    private Map<String, BigDecimal> revenueByChannel(LocalDateTime from, LocalDateTime to) {
+        Map<String, BigDecimal> out = new HashMap<>();
+        for (Object[] r : em.createQuery("""
+                        select o.channel, coalesce(sum(p.amount - p.refundAmount), 0)
+                        from Payment p join p.order o
+                        where o.status in (com.coffeeshop.entity.enums.OrderStatus.COMPLETED, com.coffeeshop.entity.enums.OrderStatus.NO_SHOW)
+                          and p.status in (com.coffeeshop.entity.enums.PaymentStatus.PAID, com.coffeeshop.entity.enums.PaymentStatus.REFUNDED)
+                          and o.orderedAt >= :from and o.orderedAt < :to
+                        group by o.channel""", Object[].class)
+                .setParameter("from", from).setParameter("to", to).getResultList()) {
+            out.put(String.valueOf(r[0]), new BigDecimal(String.valueOf(r[1])));
+        }
+        return out;
     }
 
     /** số đơn theo giờ: hôm nay và hôm qua */
@@ -148,7 +172,9 @@ public class DashboardService {
         long notifications = em.createQuery("select count(m) from NotificationMessage m where m.status = 'FAILED' and m.createdAt >= :from", Long.class)
                 .setParameter("from", today).getSingleResult();
         long invoices = em.createQuery("select count(i) from Invoice i where i.status = 'FAILED'", Long.class).getSingleResult();
-        return new Alerts(soldOut, incidents, refunds, notifications, invoices);
+        var batches = materialBatchService.expiring();
+        long expired = batches.stream().filter(b -> "EXPIRED".equals(b.expiryStatus())).count();
+        return new Alerts(soldOut, incidents, refunds, notifications, invoices, batches.size() - expired, expired);
     }
 
     private List<TopCoffee> top(LocalDateTime from, LocalDateTime to) {
