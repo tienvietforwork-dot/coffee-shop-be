@@ -4,8 +4,10 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.Valid;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 public record CrmCampaignRequest(
         @NotBlank @Size(max = 160) String name,
@@ -19,4 +21,7 @@ public record CrmCampaignRequest(
         String variantAContent,
         String variantBContent,
         @DecimalMin("0.00") BigDecimal budget,
-        LocalDateTime scheduledAt) { }
+        LocalDateTime scheduledAt,
+        @Size(max = 80) String zaloTemplateId,
+        @Size(max = 200) String zaloParamOrder,
+        @Size(max = 5) List<@Valid JourneyStepRequest> journeySteps) { }

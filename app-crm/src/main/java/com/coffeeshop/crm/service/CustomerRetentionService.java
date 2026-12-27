@@ -71,6 +71,30 @@ public class CustomerRetentionService {
         return run("MANUAL", safeActor(actor, 100));
     }
 
+    /** Immediate one-customer anonymization after an approved deletion request. */
+    @Transactional
+    public Map<String, Object> anonymizeForDataRights(long customerId, String actor) {
+        Map<String, Object> customer = jdbc.queryForMap(
+                "select crm_anonymized_at as \"anonymizedAt\" from customers where id=? for update", customerId);
+        if (customer.get("anonymizedAt") != null) {
+            return Map.of("alreadyAnonymized", true, "anonymizedCustomers", 0, "anonymizedAddresses", 0, "anonymizedAccounts", 0);
+        }
+        Boolean activeAccount = jdbc.queryForObject("""
+                select exists(select 1 from users where customer_id=? and active=true and del_flag=false)
+                """, Boolean.class, customerId);
+        if (Boolean.TRUE.equals(activeAccount)) {
+            throw new IllegalArgumentException("Tài khoản đăng nhập vẫn đang hoạt động. Hãy xử lý việc đóng tài khoản trong hệ thống tài khoản trước; CRM không thay đổi thông tin đăng nhập.");
+        }
+        Map<String, Integer> counts = anonymizeCustomer(customerId, actor, "crm-data-rights");
+        Long runId = jdbc.queryForObject("""
+                insert into crm_customer_anonymization_runs(trigger_type,retention_days,anonymized_customers,
+                    anonymized_addresses,anonymized_accounts,executed_by)
+                values ('RIGHTS',0,1,?,?,?) returning id
+                """, Long.class, counts.get("addresses"), counts.get("accounts"), safeActor(actor, 100));
+        return Map.of("alreadyAnonymized", false, "runId", runId, "anonymizedCustomers", 1,
+                "anonymizedAddresses", counts.get("addresses"), "anonymizedAccounts", counts.get("accounts"));
+    }
+
     @Transactional
     public Map<String, Object> runAutomatically() {
         Map<String, Object> policy = policy();
@@ -97,40 +121,9 @@ public class CustomerRetentionService {
         int addresses = 0;
         int accounts = 0;
         for (Long customerId : customerIds) {
-            // Keep transaction/history foreign keys, but remove direct identifiers and free-text CRM notes.
-            accounts += jdbc.update("""
-                    update users set username='CRM-ANON-'||id::text,full_name=null,email=null,phone=null,
-                                     active=false,del_flag=true,del_user='crm-retention',updated_by=?,updated_at=current_timestamp
-                    where customer_id=? and del_flag=false
-                    """, safeActor(actor, 50), customerId);
-            addresses += jdbc.update("""
-                    update customer_addresses set label=null,recipient_name=?,recipient_phone='000000000000000',address=?,
-                                                 is_default=false,del_flag=true,del_user='crm-retention',
-                                                 updated_by=?,updated_at=current_timestamp
-                    where customer_id=?
-                    """, ANON, ANON, safeActor(actor, 50), customerId);
-            jdbc.update("""
-                    update customers set full_name=?,phone='000000000000000',email=null,date_of_birth=null,gender=null,
-                                        description=null,loyalty_points=0,crm_anonymized_at=current_timestamp,
-                                        updated_by=?,updated_at=current_timestamp,del_user='crm-retention'
-                    where id=? and del_flag=true and crm_anonymized_at is null
-                    """, ANON, safeActor(actor, 50), customerId);
-
-            redactIfPresent("customer_profile_history", """
-                    update customer_profile_history set before_values='{"anonymized":true}'::jsonb,
-                        after_values='{"anonymized":true}'::jsonb where customer_id=?
-                    """, customerId);
-            redactIfPresent("crm_customer_audit_logs", """
-                    update crm_customer_audit_logs set details='{"redacted":true}'::jsonb where customer_id=?
-                    """, customerId);
-            redactIfPresent("interactions", "update interactions set content=?,note=null,outcome=null,updated_by=?,updated_at=current_timestamp where customer_id=?", ANON, safeActor(actor, 50), customerId);
-            redactIfPresent("feedbacks", "update feedbacks set topic=null,content=?,resolution=null,updated_by=?,updated_at=current_timestamp where customer_id=?", ANON, safeActor(actor, 50), customerId);
-            redactRelatedIfPresent("feedback_responses", "update feedback_responses set message=? where feedback_id in (select id from feedbacks where customer_id=?)", ANON, customerId);
-            redactIfPresent("customer_surveys", "update customer_surveys set answer=? where customer_id=?", ANON, customerId);
-            redactIfPresent("crm_customer_data_rights_requests", "update crm_customer_data_rights_requests set details=null,resolution_note=null where customer_id=?", customerId);
-            redactIfPresent("customer_notification_consent_history", "update customer_notification_consent_history set changed_by='anonymized' where customer_id=?", customerId);
-            redactRelatedIfPresent("crm_manager_notifications", "update crm_manager_notifications set message=? where feedback_id in (select id from feedbacks where customer_id=?)", ANON, customerId);
-            redactRelatedIfPresent("crm_campaign_deliveries", "update crm_campaign_deliveries set last_error=null where customer_id=?", customerId);
+            Map<String, Integer> changed = anonymizeCustomer(customerId, actor, "crm-retention");
+            addresses += changed.get("addresses");
+            accounts += changed.get("accounts");
         }
 
         Long runId = jdbc.queryForObject("""
@@ -147,6 +140,49 @@ public class CustomerRetentionService {
         return run;
     }
 
+    private Map<String, Integer> anonymizeCustomer(long customerId, String actor, String deletedBy) {
+        String safeActor = safeActor(actor, 50);
+        int accounts = jdbc.update("""
+                update users set username='CRM-ANON-'||id::text,full_name=null,email=null,phone=null,
+                                 active=false,del_flag=true,del_user=?,updated_by=?,updated_at=current_timestamp
+                where customer_id=?
+                """, deletedBy, safeActor, customerId);
+        int addresses = jdbc.update("""
+                update customer_addresses set label=null,recipient_name=?,recipient_phone='000000000000000',address=?,
+                                             is_default=false,del_flag=true,del_user=?,updated_by=?,updated_at=current_timestamp
+                where customer_id=?
+                """, ANON, ANON, deletedBy, safeActor, customerId);
+        jdbc.update("""
+                update customers set full_name=?,phone='000000000000000',email=null,date_of_birth=null,gender=null,
+                                    description=null,loyalty_points=0,crm_anonymized_at=current_timestamp,
+                                    del_flag=true,deleted_at=coalesce(deleted_at,current_timestamp),del_user=?,
+                                    updated_by=?,updated_at=current_timestamp
+                where id=? and crm_anonymized_at is null
+                """, ANON, deletedBy, safeActor, customerId);
+
+        redactIfPresent("customer_profile_history", """
+                update customer_profile_history set before_values='{"anonymized":true}'::jsonb,
+                    after_values='{"anonymized":true}'::jsonb where customer_id=?
+                """, customerId);
+        redactIfPresent("crm_customer_audit_logs", """
+                update crm_customer_audit_logs set details='{"redacted":true}'::jsonb where customer_id=?
+                """, customerId);
+        redactIfPresent("interactions", "update interactions set content=?,note=null,outcome=null,updated_by=?,updated_at=current_timestamp where customer_id=?", ANON, safeActor, customerId);
+        redactIfPresent("feedbacks", "update feedbacks set topic=null,content=?,resolution=null,updated_by=?,updated_at=current_timestamp where customer_id=?", ANON, safeActor, customerId);
+        redactRelatedIfPresent("feedback_responses", "update feedback_responses set message=? where feedback_id in (select id from feedbacks where customer_id=?)", ANON, customerId);
+        redactIfPresent("customer_surveys", "update customer_surveys set answer=? where customer_id=?", ANON, customerId);
+        redactIfPresent("crm_customer_data_rights_requests", "update crm_customer_data_rights_requests set details=null,resolution_note=null,scope_codes=null,request_field=null,current_value=null,requested_value=null where customer_id=?", customerId);
+        redactRelatedIfPresent("crm_customer_data_rights_messages", "update crm_customer_data_rights_messages set sender_name='anonymized',message='[Đã ẩn danh]' where request_id in (select id from crm_customer_data_rights_requests where customer_id=?)", customerId);
+        if (tableExists("customer_notification_consent_history")) {
+            jdbc.update("update customer_notification_consent_history set changed_by='anonymized' where customer_id=?", customerId);
+            if (columnExists("customer_notification_consent_history", "actor"))
+                jdbc.update("update customer_notification_consent_history set actor='anonymized' where customer_id=?", customerId);
+        }
+        redactRelatedIfPresent("crm_manager_notifications", "update crm_manager_notifications set message=? where feedback_id in (select id from feedbacks where customer_id=?)", ANON, customerId);
+        redactRelatedIfPresent("crm_campaign_deliveries", "update crm_campaign_deliveries set last_error=null where customer_id=?", customerId);
+        return Map.of("addresses", addresses, "accounts", accounts);
+    }
+
     private void redactIfPresent(String table, String sql, Object... args) {
         if (tableExists(table)) jdbc.update(sql, args);
     }
@@ -157,6 +193,13 @@ public class CustomerRetentionService {
 
     private boolean tableExists(String table) {
         return Boolean.TRUE.equals(jdbc.queryForObject("select to_regclass(?) is not null", Boolean.class, "public." + table));
+    }
+
+    private boolean columnExists(String table, String column) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from information_schema.columns
+                              where table_schema='public' and table_name=? and column_name=?)
+                """, Boolean.class, table, column));
     }
 
     private String safeActor(String actor, int maxLength) {

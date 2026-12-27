@@ -111,4 +111,30 @@ ALTER TABLE customer_notification_consent_history
   ADD COLUMN IF NOT EXISTS changed_by VARCHAR(100) NOT NULL DEFAULT 'system';
 CREATE INDEX IF NOT EXISTS idx_crm_consent_history_customer ON customer_notification_consent_history(customer_id,changed_at DESC);
 
+-- Older databases may have created these channel checks before IN_APP was added.
+ALTER TABLE customer_notification_preferences
+  DROP CONSTRAINT IF EXISTS customer_notification_preferences_channel_check;
+ALTER TABLE customer_notification_preferences
+  ADD CONSTRAINT customer_notification_preferences_channel_check
+  CHECK (channel IN ('EMAIL','SMS','ZALO','IN_APP'));
+ALTER TABLE customer_notification_consent_history
+  DROP CONSTRAINT IF EXISTS customer_notification_consent_history_channel_check;
+ALTER TABLE customer_notification_consent_history
+  ADD CONSTRAINT customer_notification_consent_history_channel_check
+  CHECK (channel IN ('EMAIL','SMS','ZALO','IN_APP'));
+-- Older schemas used the required `actor` column; current app-crm writes
+-- the actor identity to `changed_by`, so keep that legacy column nullable.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'customer_notification_consent_history'
+      AND column_name = 'actor'
+  ) THEN
+    ALTER TABLE public.customer_notification_consent_history
+      ALTER COLUMN actor DROP NOT NULL;
+  END IF;
+END $$;
+
 COMMIT;

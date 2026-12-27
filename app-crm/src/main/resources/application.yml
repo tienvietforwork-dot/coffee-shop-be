@@ -28,6 +28,19 @@ app:
     secret: ${JWT_SECRET:change-this-super-secret-key-in-production-please-0123456789}
   cors:
     allowed-origin: ${CORS_ALLOWED_ORIGIN:http://localhost:5173}
+  crm:
+    delivery:
+      email-mode: ${CRM_CAMPAIGN_EMAIL_MODE:manual}
+      esms-mode: ${CRM_CAMPAIGN_ESMS_MODE:manual}
+      from: ${CRM_CAMPAIGN_EMAIL_FROM:no-reply@coffeeholic.vn}
+      from-name: ${CRM_CAMPAIGN_EMAIL_FROM_NAME:Coffeeholic}
+      esms-url: ${CRM_CAMPAIGN_ESMS_URL:https://rest.esms.vn/MainService.svc/json/MultiChannelMessage/}
+      api-key: ${ESMS_API_KEY:}
+      secret-key: ${ESMS_SECRET_KEY:}
+      brandname: ${ESMS_BRANDNAME:COFFEEHOLIC}
+      oa-id: ${ZALO_OA_ID:}
+      callback-url: ${CRM_CAMPAIGN_ESMS_CALLBACK_URL:}
+      callback-token: ${CRM_CAMPAIGN_ESMS_CALLBACK_TOKEN:}
 management:
   endpoints:
     web:
