@@ -36,7 +36,7 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/actuator/health", "/actuator/health/**",
                                 "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html",
-                                "/api/v1/feedbacks/public"
+                                "/api/v1/feedbacks/public", "/api/public/campaigns/esms/callback"
                         ).permitAll()
                         .requestMatchers("/api/v1/customer-portal/**").hasRole("CUSTOMER")
                         .requestMatchers("/api/v1/feedbacks/*/approval").hasRole("ADMIN")
@@ -44,7 +44,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/interactions/**").hasAnyAuthority("crm.interactions", "ROLE_ADMIN")
                         .requestMatchers("/api/v1/feedbacks/**").hasAnyAuthority("crm.feedbacks", "ROLE_ADMIN")
                         .requestMatchers("/api/v1/customer-groups/**").hasAnyAuthority("crm.groups", "ROLE_ADMIN")
-                        .requestMatchers("/api/v1/campaigns/**", "/api/v1/privacy/**").hasAnyAuthority("crm.groups", "ROLE_ADMIN")
+                        .requestMatchers("/api/v1/campaigns/**").hasAnyAuthority("crm.groups", "ROLE_ADMIN")
+                        .requestMatchers("/api/v1/privacy/**").hasAnyAuthority("crm.customers", "ROLE_ADMIN")
                         .requestMatchers("/api/v1/referrals/**").hasAnyAuthority("crm.groups", "ROLE_ADMIN")
                         .requestMatchers("/api/v1/insights/**").hasAnyAuthority("crm.insights", "ROLE_ADMIN")
                         .anyRequest().hasRole("ADMIN"))

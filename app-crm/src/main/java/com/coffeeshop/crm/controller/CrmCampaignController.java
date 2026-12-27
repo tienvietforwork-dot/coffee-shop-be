@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class CrmCampaignController {
     private final CrmCampaignService service;
+    @GetMapping("/delivery-mode") public Map<String,Object> deliveryMode(){return service.deliveryMode();}
     @GetMapping public List<Map<String,Object>> list(){return service.list();}
     @PostMapping public ResponseEntity<Map<String,Object>> create(@Valid @RequestBody CrmCampaignRequest request, org.springframework.security.core.Authentication auth){
         return ResponseEntity.status(HttpStatus.CREATED).body(service.create(request,auth.getName()));

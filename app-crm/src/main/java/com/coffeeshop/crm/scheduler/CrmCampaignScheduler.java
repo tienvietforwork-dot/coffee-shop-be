@@ -16,6 +16,8 @@ public class CrmCampaignScheduler {
     public void launchScheduledCampaigns() {
         try {
             service.launchDueScheduled();
+            service.dispatchDue();
+            service.attributeCompletedOrders();
         } catch (Exception ex) {
             log.error("Could not launch due CRM campaigns", ex);
         }

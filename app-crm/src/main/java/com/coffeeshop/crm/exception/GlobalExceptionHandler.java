@@ -9,7 +9,9 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import com.coffeeshop.crm.dto.response.ApiErrorResponse;
 
 import java.time.Instant;
+import lombok.extern.slf4j.Slf4j;
 
+@Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
     @ExceptionHandler(CrmNotFoundException.class)
@@ -37,6 +39,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiErrorResponse> dataConflict(DataIntegrityViolationException exception) {
+        Throwable cause = exception.getMostSpecificCause();
+        log.warn("CRM data integrity conflict: {}", cause == null ? exception.getMessage() : cause.getMessage());
         return response(HttpStatus.CONFLICT, "Dữ liệu vi phạm ràng buộc hoặc đã tồn tại");
     }
 
