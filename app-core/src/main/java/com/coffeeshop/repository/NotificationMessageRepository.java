@@ -1,6 +1,7 @@
 package com.coffeeshop.repository;
 
 import com.coffeeshop.entity.NotificationMessage;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
@@ -13,6 +14,12 @@ public interface NotificationMessageRepository extends JpaRepository<Notificatio
     boolean existsByRequestId(String requestId);
 
     Optional<NotificationMessage> findByRequestId(String requestId);
+
+    Optional<NotificationMessage> findFirstByProviderRef(String providerRef);
+
+    /** tin đã giao cho điện thoại, chờ báo đã đến khách */
+    @Query("select m from NotificationMessage m where m.status = 'SENT' and m.providerRef like :ref and m.sentAt >= :since order by m.id desc")
+    List<NotificationMessage> findAwaitingReport(String ref, LocalDateTime since, Pageable page);
 
     @Query("select m from NotificationMessage m left join fetch m.order where m.status = 'PENDING' and m.attempts < :maxAttempts order by m.id")
     List<NotificationMessage> findQueued(int maxAttempts);

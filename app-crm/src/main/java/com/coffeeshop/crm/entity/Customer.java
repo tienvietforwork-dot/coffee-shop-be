@@ -13,7 +13,7 @@ import java.time.LocalDateTime;
 @Schema(title = "Hồ sơ khách hàng", description = "Thông tin nhận diện cơ bản và các thuộc tính của khách hàng")
 @Table(name = "customers")
 @SQLRestriction("del_flag = false")
-@SQLDelete(sql = "UPDATE customers SET del_flag = true WHERE id = ?")
+@SQLDelete(sql = "UPDATE customers SET del_flag = true, deleted_at = CURRENT_TIMESTAMP WHERE id = ?")
 @Getter @Setter
 public class Customer extends BaseEntity {
 
@@ -25,6 +25,12 @@ public class Customer extends BaseEntity {
 
     @Column(name = "email", length = 100)
     private String email;
+
+    @Column(name = "deleted_at")
+    private LocalDateTime deletedAt;
+
+    @Column(name = "crm_anonymized_at")
+    private LocalDateTime crmAnonymizedAt;
 
     @Column(name = "date_of_birth")
     private LocalDate dateOfBirth;

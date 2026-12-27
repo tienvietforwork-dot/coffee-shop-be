@@ -39,6 +39,8 @@ public class SecurityConfig {
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/vouchers/voucher-templates/available").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/vouchers/voucher-templates/*/redeem").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/vouchers/voucher-bundles/available").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/vouchers/voucher-bundles/*/register").authenticated()
                         .requestMatchers("/api/vouchers/**").hasAnyAuthority("ROLE_ADMIN", "vouchers")
                         .anyRequest().hasRole("ADMIN"))
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

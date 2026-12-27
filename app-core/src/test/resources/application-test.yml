@@ -13,6 +13,8 @@ spring:
     database-platform: org.hibernate.dialect.H2Dialect
 
 app:
+  notify:
+    simulated-delay-seconds: 0
   orders:
     end-of-day-catch-up: false
   jwt:

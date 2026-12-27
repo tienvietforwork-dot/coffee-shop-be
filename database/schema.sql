@@ -705,9 +705,12 @@ CREATE TABLE voucher_details (
     customer_id     BIGINT        REFERENCES customers (id),   -- null = voucher dùng chung
     order_id        BIGINT        REFERENCES orders (id),      -- đơn đã dùng voucher
     incident_id     BIGINT        REFERENCES incidents (id),   -- voucher đền bù sự cố
-    status          VARCHAR(20)   NOT NULL DEFAULT 'ISSUED' CHECK (status IN ('ISSUED', 'USED', 'EXPIRED', 'REVOKED')),
+    status          VARCHAR(20)   NOT NULL DEFAULT 'ISSUED' CHECK (status IN ('UNISSUED', 'ISSUED', 'USED', 'EXPIRED', 'REVOKED', 'ENDED')),
     issued_at       TIMESTAMP     NOT NULL DEFAULT now(),
     expires_at      TIMESTAMP,
+    voucher_source_type VARCHAR(20) NOT NULL DEFAULT 'COMPENSATION',
+    gifted_by       BIGINT,
+    voucher_template_id BIGINT,
     created_by VARCHAR(50)  NOT NULL DEFAULT 'system',
     created_at TIMESTAMP    NOT NULL DEFAULT now(),
     updated_by VARCHAR(50),
@@ -1031,7 +1034,7 @@ CREATE TABLE IF NOT EXISTS notification_messages (
     template_code VARCHAR(30)  NOT NULL,
     phone         VARCHAR(15)  NOT NULL,                        -- 84xxxxxxxxx
     status        VARCHAR(15)  NOT NULL CHECK (status IN ('PENDING', 'SENT', 'DELIVERED', 'FAILED')),
-    channel       VARCHAR(5),                                   -- ZNS / SMS
+    channel       VARCHAR(5),                                   -- ZALO (bot) / ZNS / SMS
     request_id    VARCHAR(48)  NOT NULL UNIQUE,                 -- mã đơn + sự kiện: mỗi sự kiện gửi 1 lần
     params        TEXT,
     content       VARCHAR(320),
@@ -1042,6 +1045,17 @@ CREATE TABLE IF NOT EXISTS notification_messages (
     created_at    TIMESTAMP    NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_notification_messages_created ON notification_messages (created_at);
+
+-- Khách nối Zalo với số điện thoại đặt đơn (Zalo Bot)
+CREATE TABLE IF NOT EXISTS zalo_bot_links (
+    id              BIGSERIAL PRIMARY KEY,
+    phone           VARCHAR(15) NOT NULL UNIQUE,                -- 84xxxxxxxxx
+    chat_id         VARCHAR(64),                                -- null = chưa nối
+    code            VARCHAR(6)  UNIQUE,                         -- mã khách nhắn cho bot, dùng một lần
+    code_expires_at TIMESTAMP,
+    linked_at       TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_zalo_bot_links_chat ON zalo_bot_links (chat_id);
 
 
 -- Giao hàng (quán tự giao): cửa hàng, miễn phí từ, đơn tối thiểu — phí theo khu vực ở cuối file (delivery_areas.sql)

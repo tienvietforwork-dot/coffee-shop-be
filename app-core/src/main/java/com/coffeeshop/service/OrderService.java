@@ -750,7 +750,7 @@ public class OrderService {
         }
         voucherDetailRepository.findByOrderId(order.getId()).forEach(v -> {
             v.setOrder(null);
-            v.setStatus(VoucherStatus.ISSUED);
+            v.setStatus(statusAfterReturn(v));
         });
         for (OrderItem item : order.getItems()) {
             pricingService.findPromotionItemUsed(item.getCoffee(), item.getUnitPrice(), order.getOrderedAt())
@@ -759,6 +759,15 @@ public class OrderService {
         if (order.getShipment() != null) order.getShipment().setStatus(ShipmentStatus.FAILED);
         stockService.restore(order);
         releaseTable(order);
+    }
+
+    /** Voucher trả lại khi đơn bị hủy: loại voucher đã kết thúc / đang tạm dừng thì không thành dùng được ngay. */
+    private static VoucherStatus statusAfterReturn(VoucherDetail v) {
+        return switch (v.getVoucher().getStatus()) {
+            case ENDED -> VoucherStatus.ENDED;
+            case PAUSED -> VoucherStatus.UNISSUED;
+            default -> VoucherStatus.ISSUED;
+        };
     }
 
     private void releaseTable(Order order) {

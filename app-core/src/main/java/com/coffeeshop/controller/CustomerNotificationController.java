@@ -4,8 +4,11 @@ import com.coffeeshop.entity.NotificationMessage;
 import com.coffeeshop.entity.NotificationTemplate;
 import com.coffeeshop.security.Perm;
 import com.coffeeshop.service.CustomerNotificationService;
+import com.coffeeshop.service.ZaloBotService;
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,6 +23,7 @@ import java.util.Map;
 public class CustomerNotificationController {
 
     private final CustomerNotificationService service;
+    private final ZaloBotService zaloBot;
 
     public record TemplateRequest(Boolean enabled, String znsTemplateId, String smsContent, Boolean smsFallback, Boolean emailEnabled) {
     }
@@ -62,12 +66,42 @@ public class CustomerNotificationController {
         return Message.from(service.resend(id));
     }
 
-    /** eSMS delivery report: {RequestId, Status (1 = delivered), Channel} */
-    @PostMapping("/api/public/notifications/esms/callback")
-    public Map<String, String> callback(@RequestParam(required = false) String token, @RequestBody Map<String, Object> body) {
-        boolean ok = "1".equals(String.valueOf(body.get("Status"))) || "DELIVERED".equalsIgnoreCase(String.valueOf(body.get("Status")));
-        boolean found = service.delivered(String.valueOf(body.get("RequestId")), ok,
-                body.get("Channel") == null ? null : String.valueOf(body.get("Channel")).toUpperCase(), token);
-        return Map.of("result", found ? "ok" : "ignored");
+    public record TestRequest(String phone) {
+    }
+
+    @GetMapping("/api/notifications/channels")
+    @PreAuthorize(Perm.CAN_NOTIFICATIONS)
+    public CustomerNotificationService.Channels channels() {
+        return service.channels();
+    }
+
+    @PostMapping("/api/notifications/test")
+    @PreAuthorize(Perm.CAN_NOTIFICATIONS)
+    public Message test(@RequestBody TestRequest r) {
+        return Message.from(service.sendTest(r.phone()));
+    }
+
+    /** trang theo dõi đơn: QR mở bot + mã để khách nhận tin qua Zalo (POST vì có thể tạo mã mới) */
+    @PostMapping("/api/public/orders/{orderCode}/zalo-link")
+    public ZaloBotService.LinkInfo zaloLink(@PathVariable String orderCode) {
+        return zaloBot.linkInfo(orderCode);
+    }
+
+    /** Zalo gọi khi khách nhắn cho bot */
+    @PostMapping(ZaloBotService.WEBHOOK)
+    public ResponseEntity<Map<String, String>> zaloWebhook(@RequestHeader(name = "X-Bot-Api-Secret-Token", required = false) String secret,
+                                                           @RequestBody JsonNode event) {
+        return zaloBot.onEvent(secret, event) ? ResponseEntity.ok(Map.of("message", "Success"))
+                : ResponseEntity.status(403).body(Map.of("message", "Unauthorized"));
+    }
+
+    /** eSMS gọi GET khi có kết quả gửi */
+    @GetMapping("/api/public/notifications/esms/callback/{token}")
+    public Map<String, String> callback(@PathVariable String token, @RequestParam(name = "SMSID", required = false) String smsId,
+                                        @RequestParam(name = "SendStatus", required = false) String sendStatus,
+                                        @RequestParam(name = "SendSuccess", defaultValue = "0") int success,
+                                        @RequestParam(name = "SendFailed", defaultValue = "0") int failed,
+                                        @RequestParam(name = "error_info", required = false) String errorInfo) {
+        return Map.of("result", service.delivered(token, smsId, sendStatus, success, failed, errorInfo) ? "ok" : "ignored");
     }
 }

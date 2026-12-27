@@ -63,7 +63,9 @@ public class AccountService {
 
     @Transactional(readOnly = true)
     public List<VoucherResponse> vouchers() {
-        return voucherDetailRepository.findByCustomerIdOrderByIssuedAtDesc(me().getId()).stream().map(VoucherResponse::from).toList();
+        return voucherDetailRepository.findByCustomerIdOrderByIssuedAtDesc(me().getId()).stream()
+                .filter(v -> v.getStatus() != com.coffeeshop.entity.enums.VoucherStatus.UNISSUED) // chưa mở cho khách
+                .map(VoucherResponse::from).toList();
     }
 
     @Transactional(readOnly = true)

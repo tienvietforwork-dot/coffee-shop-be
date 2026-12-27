@@ -63,5 +63,17 @@ WHERE v.discount_value = d.discount_value AND v.min_order_value = d.min_order_va
 ALTER TABLE voucher_details ALTER COLUMN voucher_id SET NOT NULL;
 ALTER TABLE voucher_details DROP COLUMN discount_value, DROP COLUMN min_order_value;
 CREATE INDEX idx_voucher_details_voucher ON voucher_details (voucher_id);
+ALTER TABLE voucher_details
+    ADD COLUMN IF NOT EXISTS voucher_source_type VARCHAR(20) NOT NULL DEFAULT 'COMPENSATION';
+ALTER TABLE voucher_details
+    ADD COLUMN IF NOT EXISTS gifted_by BIGINT;
+ALTER TABLE voucher_details
+    ADD COLUMN IF NOT EXISTS voucher_template_id BIGINT;
+
+ALTER TABLE voucher_details DROP CONSTRAINT IF EXISTS voucher_details_status_check;
+ALTER TABLE voucher_details DROP CONSTRAINT IF EXISTS vouchers_status_check;
+ALTER TABLE voucher_details
+    ADD CONSTRAINT voucher_details_status_check
+    CHECK (status IN ('UNISSUED', 'ISSUED', 'USED', 'EXPIRED', 'REVOKED', 'ENDED'));
 
 COMMIT;

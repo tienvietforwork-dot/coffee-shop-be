@@ -50,7 +50,9 @@ public class RecommendationService {
         return result;
     }
 
-    private void validate(Input input) {
+    private void validate(Input input) { validate(input, null); }
+
+    private void validate(Input input, Long selfId) {
         if (input == null || input.name() == null || input.name().isBlank() || input.name().length() > 150)
             throw bad("Tên quy tắc 1-150 ký tự");
         if (input.type() != null && !"PRODUCT".equals(input.type())) throw bad("Loại gợi ý không hợp lệ");
@@ -58,7 +60,7 @@ public class RecommendationService {
         if (input.priority() < 0 || input.priority() > 10000) throw bad("Độ ưu tiên 0-10000");
         if (input.maxImpressionsPerVisitor() != null && (input.maxImpressionsPerVisitor() < 1 || input.maxImpressionsPerVisitor() > 100)) throw bad("Tần suất gợi ý phải từ 1 đến 100 lần");
         if (input.exposureWindowHours() != null && (input.exposureWindowHours() < 1 || input.exposureWindowHours() > 720)) throw bad("Khoảng thời gian giới hạn phải từ 1 đến 720 giờ");
-        List<Long> excluded = input.excludedCoffeeIds() == null ? List.of() : input.excludedCoffeeIds();
+        List<Long> excluded = input.excludedCoffeeIds() == null ? new ArrayList<>() : new ArrayList<>(input.excludedCoffeeIds());
         if (excluded.size() > 200 || excluded.stream().anyMatch(Objects::isNull) || new HashSet<>(excluded).size() != excluded.size()) throw bad("Danh sách loại trừ tối đa 200 sản phẩm, không trùng lặp");
         if (excluded.contains(input.anchorCoffeeId()) || excluded.contains(input.targetCoffeeId()) || excluded.contains(input.variantBCoffeeId())) throw bad("Sản phẩm gốc hoặc sản phẩm chỉ định không được nằm trong danh sách loại trừ");
         excluded.forEach(this::coffee);
@@ -77,6 +79,9 @@ public class RecommendationService {
                 requireAvailableCoffee(coffee(input.variantBCoffeeId()));
             }
         }
+        // Checked last so input errors (e.g. A/B branches on the same coffee) are reported first.
+        if ("MANUAL".equals(a) && rules.existsManualPair(input.anchorCoffeeId(), input.targetCoffeeId(), selfId))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có quy tắc gợi ý cho cặp cà phê này");
     }
 
     private void requireAvailableCoffee(Coffee coffee) {
@@ -173,7 +178,7 @@ public class RecommendationService {
     @Transactional
     public Map<String, Object> update(Long id, Input input) {
         RecommendationRule rule = require(id); if ("ACTIVE".equals(rule.getStatus())) throw bad("Tạm dừng quy tắc trước khi sửa");
-        Map<String, Object> before = snapshot(rule); validate(input); apply(rule, input); rules.flush();
+        Map<String, Object> before = snapshot(rule); validate(input, id); apply(rule, input); rules.flush();
         history.record("RECOMMENDATION", id, "UPDATE", before, snapshot(rule), "Sửa quy tắc gợi ý"); return describe(rule);
     }
     @Transactional

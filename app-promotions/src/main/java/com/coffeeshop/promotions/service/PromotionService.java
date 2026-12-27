@@ -66,6 +66,7 @@ public class PromotionService {
 
     @Transactional
     public PromotionResponse create(PromotionRequest request) {
+        validatePeriod(request);
 
         PromotionStatus defaultStatus = PromotionStatus.DRAFT;
         Promotion promotion = Promotion.builder()
@@ -102,6 +103,7 @@ public class PromotionService {
 
     @Transactional
     public PromotionResponse update(Long id, PromotionRequest request) {
+        validatePeriod(request);
         Promotion promotion = findPromotionById(id);
 
         promotion.setName(request.getName());
@@ -533,4 +535,13 @@ public class PromotionService {
     }
 
 
+
+    private static void validatePeriod(PromotionRequest request) {
+        if (request.getStartDate() == null || request.getEndDate() == null) {
+            throw new IllegalArgumentException("Vui lòng nhập thời gian bắt đầu và kết thúc của đợt giảm giá");
+        }
+        if (!request.getEndDate().isAfter(request.getStartDate())) {
+            throw new IllegalArgumentException("Thời gian kết thúc phải sau thời gian bắt đầu");
+        }
+    }
 }

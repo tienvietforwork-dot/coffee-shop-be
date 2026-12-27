@@ -20,7 +20,7 @@ import java.util.List;
 @Entity
 @Table(name = "customers")
 @SQLRestriction("del_flag = false")
-@SQLDelete(sql = "UPDATE customers SET del_flag = true WHERE id = ?")
+@SQLDelete(sql = "UPDATE customers SET del_flag = true, deleted_at = CURRENT_TIMESTAMP WHERE id = ?")
 public class Customer extends BaseEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -31,6 +31,10 @@ public class Customer extends BaseEntity {
     private String phone;
     @Column(length = 100)
     private String email;
+    @Column(name = "deleted_at")
+    private LocalDateTime deletedAt;
+    @Column(name = "crm_anonymized_at")
+    private LocalDateTime crmAnonymizedAt;
     @Builder.Default
     @Column(name = "loyalty_points", nullable = false)
     private Integer loyaltyPoints = 0;

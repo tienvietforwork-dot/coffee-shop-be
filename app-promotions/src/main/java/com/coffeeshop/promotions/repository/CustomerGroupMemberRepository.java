@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Set;
 
 @Repository
@@ -20,4 +21,16 @@ public interface CustomerGroupMemberRepository extends JpaRepository<CustomerGro
               AND cgm.is_excluded = FALSE
             """, nativeQuery = true)
     Set<Long> findGroupIdsByUsername(@Param("username") String username);
+
+    @Query(value = """
+            SELECT cgm.customer_id
+            FROM customer_group_members cgm
+            JOIN customers c ON c.id = cgm.customer_id
+            WHERE cgm.group_id = :groupId
+              AND cgm.del_flag = FALSE
+              AND cgm.is_excluded = FALSE
+              AND c.del_flag = FALSE
+            ORDER BY cgm.customer_id
+            """, nativeQuery = true)
+    List<Long> findEligibleCustomerIdsByGroupId(@Param("groupId") Long groupId);
 }

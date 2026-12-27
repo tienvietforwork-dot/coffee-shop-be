@@ -19,10 +19,11 @@ public interface VoucherDetailRepository extends JpaRepository<VoucherDetail, Lo
 
     List<VoucherDetail> findByCustomerIdOrderByIssuedAtDesc(Long customerId);
 
-    /** Lượt đã chiếm của một loại voucher: đã dùng + đang giữ chỗ (chưa dùng, còn hạn). */
+    /** Lượt đã chiếm của một loại voucher: đã dùng + đang giữ chỗ (chưa dùng còn hạn, hoặc đã gán chờ mở). */
     @Query("""
             select count(d) from VoucherDetail d where d.voucher.id = :voucherId
               and (d.status = com.coffeeshop.entity.enums.VoucherStatus.USED
+                or d.status = com.coffeeshop.entity.enums.VoucherStatus.UNISSUED
                 or (d.status = com.coffeeshop.entity.enums.VoucherStatus.ISSUED and (d.expiresAt is null or d.expiresAt > :now)))
             """)
     long countTakenSlots(Long voucherId, LocalDateTime now);

@@ -1,5 +1,7 @@
 package com.coffeeshop.promotions.entity;
 
+import com.coffeeshop.promotions.entity.enums.VoucherSourceType;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.coffeeshop.promotions.entity.enums.VoucherStatus;
 import jakarta.persistence.*;
 import lombok.*;
@@ -26,19 +28,17 @@ public class VoucherDetail extends BaseEntity{
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "voucher_id", nullable = false)
+    @JsonIgnore
     private Voucher voucher;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = true)
-    @JoinColumn(name = "order_id", nullable = true)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "order_id")
     private Order order;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "customer_id")
     private Customer customer;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = true)
-    @JoinColumn(name = "incident_id", nullable = true)
-    private Incident incident;
 
     @Column(name = "code", nullable = false, length = 30)
     private String code;
@@ -53,9 +53,23 @@ public class VoucherDetail extends BaseEntity{
     @Column(name = "expires_at")
     private LocalDateTime expiresAt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "voucher_source_type", nullable = false)
+    @Builder.Default
+    private VoucherSourceType voucherSourceType = VoucherSourceType.COMPENSATION;
+
+
+    @Column(name = "gifted_by")
+    private Long giftedBy;
+
+    @Column(name = "voucher_template_id")
+    private Long voucherTemplateId;
+
+
+
     @PrePersist
     public void onCreate() {
-        super.onCreate();
+        super.onCreateAudit();
 
         LocalDateTime now = LocalDateTime.now();
         if (this.issuedAt == null) {
@@ -70,7 +84,12 @@ public class VoucherDetail extends BaseEntity{
         if (this.status == null) {
             this.status = VoucherStatus.ISSUED;
         }
+
+        if (this.voucherSourceType == null) {
+            this.voucherSourceType = VoucherSourceType.COMPENSATION;
+        }
     }
+
 
 
 }
