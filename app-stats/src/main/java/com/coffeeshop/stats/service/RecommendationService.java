@@ -35,7 +35,8 @@ public class RecommendationService {
 
     public record Input(String name, String type, Long anchorCoffeeId, Long targetCoffeeId, int priority,
                         String strategy, boolean abTestEnabled, String variantBStrategy, Long variantBCoffeeId,
-                        Integer maxImpressionsPerVisitor, Integer exposureWindowHours, List<Long> excludedCoffeeIds) {}
+                        Integer maxImpressionsPerVisitor, Integer exposureWindowHours, List<Long> excludedCoffeeIds,
+                        List<Long> targetCoffeeIds) {}
     public record EventInput(Long ruleId, Long coffeeId, String impressionId, String eventType, String variant, String visitorId) {}
 
     private ResponseStatusException bad(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, message); }
@@ -50,6 +51,18 @@ public class RecommendationService {
         return result;
     }
 
+    private List<Long> inputTargets(Input input) {
+        if (input.targetCoffeeIds() != null) return input.targetCoffeeIds();
+        return input.targetCoffeeId() == null ? List.of() : List.of(input.targetCoffeeId());
+    }
+
+    private List<Long> manualTargets(RecommendationRule rule) {
+        List<Long> ids = new ArrayList<>();
+        if (rule.getTargetCoffee() != null) ids.add(rule.getTargetCoffee().getId());
+        ids.addAll(rule.getAdditionalTargetCoffeeIds());
+        return ids;
+    }
+
     private void validate(Input input) { validate(input, null); }
 
     private void validate(Input input, Long selfId) {
@@ -62,26 +75,35 @@ public class RecommendationService {
         if (input.exposureWindowHours() != null && (input.exposureWindowHours() < 1 || input.exposureWindowHours() > 720)) throw bad("Khoảng thời gian giới hạn phải từ 1 đến 720 giờ");
         List<Long> excluded = input.excludedCoffeeIds() == null ? new ArrayList<>() : new ArrayList<>(input.excludedCoffeeIds());
         if (excluded.size() > 200 || excluded.stream().anyMatch(Objects::isNull) || new HashSet<>(excluded).size() != excluded.size()) throw bad("Danh sách loại trừ tối đa 200 sản phẩm, không trùng lặp");
-        if (excluded.contains(input.anchorCoffeeId()) || excluded.contains(input.targetCoffeeId()) || excluded.contains(input.variantBCoffeeId())) throw bad("Sản phẩm gốc hoặc sản phẩm chỉ định không được nằm trong danh sách loại trừ");
+        if (excluded.contains(input.anchorCoffeeId()) || inputTargets(input).stream().anyMatch(excluded::contains) || excluded.contains(input.variantBCoffeeId())) throw bad("Sản phẩm gốc hoặc sản phẩm chỉ định không được nằm trong danh sách loại trừ");
         excluded.forEach(this::coffee);
         String a = strategy(input.strategy());
         requireAvailableCoffee(coffee(input.anchorCoffeeId()));
         if ("MANUAL".equals(a)) {
-            if (input.targetCoffeeId() == null || input.targetCoffeeId().equals(input.anchorCoffeeId())) throw bad("Chọn món gợi ý khác món gốc");
-            requireAvailableCoffee(coffee(input.targetCoffeeId()));
+            List<Long> targets = inputTargets(input);
+            if (targets.isEmpty() || targets.size() > 12 || targets.stream().anyMatch(Objects::isNull)
+                    || new HashSet<>(targets).size() != targets.size() || targets.contains(input.anchorCoffeeId()))
+                throw bad("Chọn từ 1 đến 12 món gợi ý khác món đang xem, không trùng lặp");
+            targets.forEach(id -> requireAvailableCoffee(coffee(id)));
         }
         if (input.abTestEnabled()) {
             String b = strategy(input.variantBStrategy() == null ? a : input.variantBStrategy());
             if (b.equals(a) && !"MANUAL".equals(a)) throw bad("Chọn chiến lược khác nhau cho nhánh A và B");
             if ("MANUAL".equals(b)) {
                 if (input.variantBCoffeeId() == null || input.variantBCoffeeId().equals(input.anchorCoffeeId())) throw bad("Chọn sản phẩm cho nhánh B");
-                if ("MANUAL".equals(a) && Objects.equals(input.variantBCoffeeId(), input.targetCoffeeId())) throw bad("Hai nhánh cần khác sản phẩm để so sánh");
+                if ("MANUAL".equals(a) && inputTargets(input).contains(input.variantBCoffeeId())) throw bad("Hai nhánh cần khác sản phẩm để so sánh");
                 requireAvailableCoffee(coffee(input.variantBCoffeeId()));
             }
         }
         // Checked last so input errors (e.g. A/B branches on the same coffee) are reported first.
-        if ("MANUAL".equals(a) && rules.existsManualPair(input.anchorCoffeeId(), input.targetCoffeeId(), selfId))
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có quy tắc gợi ý cho cặp cà phê này");
+        if ("MANUAL".equals(a)) {
+            Set<Long> targets = new HashSet<>(inputTargets(input));
+            boolean duplicate = rules.findAllByOrderByPriorityDescIdDesc().stream()
+                    .filter(r -> !Objects.equals(r.getId(), selfId) && "MANUAL".equals(r.getStrategy())
+                            && r.getAnchorCoffee().getId().equals(input.anchorCoffeeId()))
+                    .anyMatch(r -> manualTargets(r).stream().anyMatch(targets::contains));
+            if (duplicate) throw new ResponseStatusException(HttpStatus.CONFLICT, "Một sản phẩm đã có quy tắc gợi ý cho món đang xem");
+        }
     }
 
     private void requireAvailableCoffee(Coffee coffee) {
@@ -95,7 +117,9 @@ public class RecommendationService {
         rule.setType("PRODUCT");
         rule.setAnchorCoffee(coffee(input.anchorCoffeeId()));
         rule.setStrategy(strategy(input.strategy()));
-        rule.setTargetCoffee(input.targetCoffeeId() == null ? null : coffee(input.targetCoffeeId()));
+        List<Long> targets = inputTargets(input);
+        rule.setTargetCoffee(targets.isEmpty() ? null : coffee(targets.get(0)));
+        rule.setAdditionalTargetCoffeeIds(new LinkedHashSet<>(targets.stream().skip(1).toList()));
         rule.setAbTestEnabled(input.abTestEnabled());
         rule.setVariantBStrategy(strategy(input.variantBStrategy() == null ? rule.getStrategy() : input.variantBStrategy()));
         rule.setVariantBCoffee(input.variantBCoffeeId() == null ? null : coffee(input.variantBCoffeeId()));
@@ -138,6 +162,8 @@ public class RecommendationService {
         map.put("variantBStrategy", rule.getVariantBStrategy());
         map.put("targetCoffeeId", rule.getTargetCoffee() == null ? null : rule.getTargetCoffee().getId());
         map.put("targetName", rule.getTargetCoffee() == null ? null : rule.getTargetCoffee().getName());
+        map.put("targetCoffeeIds", manualTargets(rule));
+        map.put("targetNames", manualTargets(rule).stream().map(id -> coffee(id).getName()).toList());
         map.put("variantBCoffeeId", rule.getVariantBCoffee() == null ? null : rule.getVariantBCoffee().getId());
         map.put("variantBCoffeeName", rule.getVariantBCoffee() == null ? null : rule.getVariantBCoffee().getName());
         map.put("priority", rule.getPriority()); map.put("status", rule.getStatus());
@@ -187,7 +213,11 @@ public class RecommendationService {
         RecommendationRule rule = require(id);
         if ("ACTIVE".equals(status)) {
             requireAvailableCoffee(rule.getAnchorCoffee());
-            if ("MANUAL".equals(rule.getStrategy())) requireAvailableCoffee(rule.getTargetCoffee());
+            if ("MANUAL".equals(rule.getStrategy())) {
+                List<Long> targets = manualTargets(rule);
+                if (targets.isEmpty()) throw bad("Chọn sản phẩm gợi ý trước khi kích hoạt");
+                targets.forEach(target -> requireAvailableCoffee(coffee(target)));
+            }
             if (rule.isAbTestEnabled() && "MANUAL".equals(rule.getVariantBStrategy())) requireAvailableCoffee(rule.getVariantBCoffee());
         }
         Map<String, Object> before = snapshot(rule); rule.setStatus(status); rule.setUpdatedAt(LocalDateTime.now()); rules.flush();
@@ -206,6 +236,8 @@ public class RecommendationService {
         map.put("anchorName", rule.getAnchorCoffee().getName()); map.put("strategy", rule.getStrategy());
         map.put("targetCoffeeId", rule.getTargetCoffee() == null ? null : rule.getTargetCoffee().getId());
         map.put("targetName", rule.getTargetCoffee() == null ? null : rule.getTargetCoffee().getName());
+        map.put("targetCoffeeIds", manualTargets(rule));
+        map.put("targetNames", manualTargets(rule).stream().map(id -> coffee(id).getName()).toList());
         map.put("abTestEnabled", rule.isAbTestEnabled()); map.put("variantBStrategy", rule.getVariantBStrategy());
         map.put("variantBCoffeeId", rule.getVariantBCoffee() == null ? null : rule.getVariantBCoffee().getId());
         map.put("variantBCoffeeName", rule.getVariantBCoffee() == null ? null : rule.getVariantBCoffee().getName());
@@ -218,8 +250,11 @@ public class RecommendationService {
 
     private List<Long> targetIds(RecommendationRule rule, String strategy, String variant) {
         if ("MANUAL".equals(strategy)) {
-            Coffee target = "B".equals(variant) && rule.isAbTestEnabled() ? rule.getVariantBCoffee() : rule.getTargetCoffee();
-            return target == null ? List.of() : List.of(target.getId());
+            if ("B".equals(variant) && rule.isAbTestEnabled()) {
+                Coffee target = rule.getVariantBCoffee();
+                return target == null ? List.of() : List.of(target.getId());
+            }
+            return manualTargets(rule);
         }
         Long anchorId = rule.getAnchorCoffee().getId();
         return switch (strategy) {

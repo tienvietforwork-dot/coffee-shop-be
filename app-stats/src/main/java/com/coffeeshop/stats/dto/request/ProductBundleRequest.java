@@ -2,7 +2,6 @@ package com.coffeeshop.stats.dto.request;
 
 import com.coffeeshop.stats.entity.enums.ProductBundleStatus;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -19,11 +18,13 @@ public record ProductBundleRequest(
         @Size(max = 10000, message = "Mô tả combo tối đa 10.000 ký tự") String description,
         @Min(value = 1, message = "Mã ảnh phải là số dương") Long imageId,
         @Size(max = 500) String imageUrl,
-        @NotNull @DecimalMin("0.01") BigDecimal bundlePrice,
+        BigDecimal bundlePrice,
         @Min(value = 1, message = "Giới hạn bán phải lớn hơn 0") Integer salesLimit,
         @Min(value = 1, message = "Giới hạn mỗi khách phải lớn hơn 0") Integer perCustomerLimit,
         LocalDateTime startsAt,
         LocalDateTime endsAt,
+        LocalDateTime freeStartsAt,
+        LocalDateTime freeEndsAt,
         ProductBundleStatus status,
         @Valid @Size(max = 50) List<ProductBundleItemRequest> items) {
 }

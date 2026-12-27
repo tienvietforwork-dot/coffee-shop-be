@@ -36,6 +36,12 @@ public class RecommendationRule {
     @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="target_coffee_id")
     private Coffee targetCoffee;
 
+    /** Additional manually selected targets; the first target remains in target_coffee_id. */
+    @ElementCollection(fetch=FetchType.EAGER)
+    @CollectionTable(name="recommendation_rule_targets", joinColumns=@JoinColumn(name="rule_id"))
+    @Column(name="coffee_id", nullable=false)
+    private Set<Long> additionalTargetCoffeeIds = new LinkedHashSet<>();
+
     @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="variant_b_coffee_id")
     private Coffee variantBCoffee;
 

@@ -47,6 +47,20 @@ public class ProductBundle extends AuditableEntity {
     @Column(name = "bundle_price", nullable = false, precision = 12, scale = 2)
     private BigDecimal bundlePrice;
 
+    @Column(name = "free_starts_at")
+    private LocalDateTime freeStartsAt;
+
+    @Column(name = "free_ends_at")
+    private LocalDateTime freeEndsAt;
+
+    public boolean isFreeNow(LocalDateTime now) {
+        return freeStartsAt != null && freeEndsAt != null && !now.isBefore(freeStartsAt) && now.isBefore(freeEndsAt);
+    }
+
+    public BigDecimal effectivePrice(LocalDateTime now) {
+        return isFreeNow(now) ? BigDecimal.ZERO : bundlePrice;
+    }
+
     /** Null means unlimited; enforced atomically when a combo is attached to an order. */
     @Column(name = "sales_limit")
     private Integer salesLimit;

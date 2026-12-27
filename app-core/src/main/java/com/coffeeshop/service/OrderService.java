@@ -303,8 +303,9 @@ public class OrderService {
 
         // Cash is collected on hand-over. QR / online orders paid by QR, ATM or card go through VNPAY and stay
         // unpaid until its IPN confirms (OnlinePaymentService); at the counter the staff takes card / transfer on the spot.
-        boolean online = d.channel() != OrderChannel.COUNTER && d.paymentMethod() != PaymentMethod.CASH;
-        boolean paid = !online && (d.paidNow() || d.paymentMethod() != PaymentMethod.CASH);
+        boolean freeOrder = quote.total().signum() == 0;
+        boolean online = !freeOrder && d.channel() != OrderChannel.COUNTER && d.paymentMethod() != PaymentMethod.CASH;
+        boolean paid = freeOrder || (!online && (d.paidNow() || d.paymentMethod() != PaymentMethod.CASH));
         Payment payment = paymentRepository.save(Payment.builder()
                 .order(order).method(d.paymentMethod()).amount(quote.total())
                 .status(paid ? PaymentStatus.PAID : PaymentStatus.PENDING)
