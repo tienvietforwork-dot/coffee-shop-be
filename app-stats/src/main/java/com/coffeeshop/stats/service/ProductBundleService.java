@@ -86,7 +86,7 @@ public class ProductBundleService {
         boolean published = bundle.getId() != null && scheduleService.hasPublishedBundleSchedule(bundle.getId());
         return new ProductBundleResponse(base.id(), base.name(), base.description(), base.imageId(), base.imageUrl(),
                 base.bundlePrice(), base.standalonePrice(), base.savingAmount(), base.salesLimit(), base.perCustomerLimit(), sold, remaining, limitReached,
-                base.startsAt(), base.endsAt(), base.status(), limitReached ? "Đã đạt giới hạn số lượng combo được bán" : base.statusReason(),
+                base.startsAt(), base.endsAt(), base.status(), base.freeStartsAt(), base.freeEndsAt(), base.freeNow(), limitReached ? "Đã đạt giới hạn số lượng combo được bán" : base.statusReason(),
                 configured, published, isAvailableNow(bundle, now, sold), base.items());
     }
 
@@ -139,6 +139,7 @@ public class ProductBundleService {
         ProductBundle bundle = new ProductBundle();
         apply(bundle, request);
         replaceItems(bundle, request.items());
+        setAutomaticPrice(bundle);
         validateMandatoryPrice(bundle);
         bundle = bundleRepository.saveAndFlush(bundle);
         history.record("BUNDLE", bundle.getId(), "CREATE", null, snapshot(bundle), "Tạo combo");
@@ -161,6 +162,7 @@ public class ProductBundleService {
         Map<String, Object> before = snapshot(bundle);
         apply(bundle, request);
         replaceItems(bundle, request.items());
+        setAutomaticPrice(bundle);
         validateMandatoryPrice(bundle);
         bundleRepository.flush();
         history.record("BUNDLE", bundle.getId(), "UPDATE", before, snapshot(bundle), "Sửa thông tin, thành phần hoặc giá combo");
@@ -186,7 +188,15 @@ public class ProductBundleService {
         candidateComponents.add(componentKey(request.coffeeId(), request.quantity()));
         validateUniqueConfiguration(bundleId, candidateComponents);
         Map<String, Object> before = snapshot(bundle);
-        bundle.getItems().add(toItem(bundle, request));
+        ProductBundleItem reusable = bundleItemRepository.findAllIncludingDeleted(bundleId).stream()
+                .filter(item -> item.getCoffee().getId().equals(request.coffeeId())).findFirst().orElse(null);
+        if (reusable == null) bundle.getItems().add(toItem(bundle, request));
+        else {
+            reusable.restore();
+            applyItem(reusable, request);
+            bundle.getItems().add(reusable);
+        }
+        setAutomaticPrice(bundle);
         bundleRepository.flush();
         history.record("BUNDLE", bundle.getId(), "UPDATE_COMPONENTS", before, snapshot(bundle), "Thêm món vào combo");
         return response(bundle, ShopTime.now());
@@ -209,7 +219,18 @@ public class ProductBundleService {
         candidateComponents.add(componentKey(request.coffeeId(), request.quantity()));
         validateUniqueConfiguration(bundleId, candidateComponents);
         Map<String, Object> before = snapshot(bundle);
-        applyItem(item, request);
+        ProductBundleItem reusable = bundleItemRepository.findAllIncludingDeleted(bundleId).stream()
+                .filter(existing -> !existing.getId().equals(itemId)
+                        && existing.getCoffee().getId().equals(request.coffeeId())).findFirst().orElse(null);
+        if (reusable == null) applyItem(item, request);
+        else {
+            item.softDelete();
+            bundle.getItems().remove(item);
+            reusable.restore();
+            applyItem(reusable, request);
+            bundle.getItems().add(reusable);
+        }
+        setAutomaticPrice(bundle);
         bundleRepository.flush();
         history.record("BUNDLE", bundle.getId(), "UPDATE_COMPONENTS", before, snapshot(bundle), "Sửa thành phần combo");
         return response(bundle, ShopTime.now());
@@ -228,6 +249,7 @@ public class ProductBundleService {
         Map<String, Object> before = snapshot(bundle);
         item.softDelete();
         bundle.getItems().remove(item);
+        setAutomaticPrice(bundle);
         bundleRepository.flush();
         history.record("BUNDLE", bundle.getId(), "UPDATE_COMPONENTS", before, snapshot(bundle), "Xóa món khỏi combo");
         return response(bundle, ShopTime.now());
@@ -236,6 +258,8 @@ public class ProductBundleService {
     @Transactional
     public ProductBundleResponse activate(Long id) {
         ProductBundle bundle = getBundle(id);
+        Map<String, Object> before = snapshot(bundle);
+        setAutomaticPrice(bundle);
         if (bundle.getBundlePrice() == null || bundle.getBundlePrice().signum() <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Giá combo phải lớn hơn 0");
         }
@@ -255,7 +279,6 @@ public class ProductBundleService {
         validateUniqueConfiguration(bundle.getId(), bundle.getItems().stream()
                 .map(item -> componentKey(item.getCoffee().getId(), item.getQuantity())).toList());
         validateMandatoryPrice(bundle);
-        Map<String, Object> before = snapshot(bundle);
         bundle.setStatus(ProductBundleStatus.ACTIVE);
         bundle.setStatusReason(null);
         bundleRepository.flush();
@@ -391,11 +414,12 @@ public class ProductBundleService {
         bundle.setDescription(blankToNull(request.description()));
         bundle.setImageId(request.imageId());
         bundle.setImageUrl(blankToNull(request.imageUrl()));
-        bundle.setBundlePrice(request.bundlePrice());
         bundle.setSalesLimit(request.salesLimit());
         bundle.setPerCustomerLimit(request.perCustomerLimit());
         bundle.setStartsAt(request.startsAt());
         bundle.setEndsAt(request.endsAt());
+        bundle.setFreeStartsAt(request.freeStartsAt());
+        bundle.setFreeEndsAt(request.freeEndsAt());
         // Status changes must pass through activate/pause APIs, never bypass activation validation.
         if (bundle.getId() == null || request.status() == null || request.status() == ProductBundleStatus.DRAFT) {
             bundle.setStatus(ProductBundleStatus.DRAFT);
@@ -404,7 +428,11 @@ public class ProductBundleService {
         }
     }
 
-    /** The fixed combo price includes both coffee components. */
+    private void setAutomaticPrice(ProductBundle bundle) {
+        bundle.setBundlePrice(BundlePricePolicy.calculate(standalonePrice(bundle)));
+    }
+
+    /** The combo price is based on the required coffee components. */
     private void validateMandatoryPrice(ProductBundle bundle) {
         BigDecimal regularPrice = standalonePrice(bundle);
         if (bundle.getBundlePrice().compareTo(regularPrice) > 0) {
@@ -476,11 +504,12 @@ public class ProductBundleService {
         if (request == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu thông tin combo");
         }
+        if ((request.freeStartsAt() == null) != (request.freeEndsAt() == null)
+                || (request.freeStartsAt() != null && !request.freeEndsAt().isAfter(request.freeStartsAt()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Chọn đầy đủ thời gian bắt đầu và kết thúc miễn phí, kết thúc phải sau bắt đầu");
+        }
         if (request.name() == null || request.name().isBlank() || request.name().trim().length() > 150) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tên combo bắt buộc và tối đa 150 ký tự");
-        }
-        if (request.bundlePrice() == null || request.bundlePrice().signum() <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Giá combo phải lớn hơn 0");
         }
         if (request.imageId() != null && request.imageId() <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã ảnh combo không hợp lệ");
@@ -518,20 +547,37 @@ public class ProductBundleService {
     }
 
     private void replaceItems(ProductBundle bundle, List<ProductBundleItemRequest> requests) {
-        bundle.getItems().forEach(ProductBundleItem::softDelete);
-        bundle.getItems().clear();
-        if (requests == null) {
-            return;
+        // The unique key includes soft-deleted rows. Reuse those rows when a coffee is selected again.
+        Map<Long, ProductBundleItem> existing = new LinkedHashMap<>();
+        if (bundle.getId() != null) {
+            for (ProductBundleItem item : bundleItemRepository.findAllIncludingDeleted(bundle.getId())) {
+                existing.putIfAbsent(item.getCoffee().getId(), item);
+            }
         }
-
+        for (ProductBundleItem item : bundle.getItems()) existing.putIfAbsent(item.getCoffee().getId(), item);
         Set<Long> coffeeIds = new LinkedHashSet<>();
+        if (requests == null) requests = List.of();
         for (ProductBundleItemRequest request : requests) {
             if (!coffeeIds.add(request.coffeeId())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Một sản phẩm không được lặp lại trong cùng combo: " + request.coffeeId());
             }
-            bundle.getItems().add(toItem(bundle, request));
         }
+        for (ProductBundleItem item : bundle.getItems()) {
+            if (!coffeeIds.contains(item.getCoffee().getId())) item.softDelete();
+        }
+        bundle.getItems().removeIf(item -> !coffeeIds.contains(item.getCoffee().getId()));
+        for (ProductBundleItemRequest request : requests) {
+            ProductBundleItem item = existing.get(request.coffeeId());
+            if (item == null) {
+                bundle.getItems().add(toItem(bundle, request));
+            } else {
+                item.restore();
+                applyItem(item, request);
+                if (!bundle.getItems().contains(item)) bundle.getItems().add(item);
+            }
+        }
+        bundle.getItems().sort(Comparator.comparing(ProductBundleItem::getDisplayOrder));
     }
 
     private ProductBundleItem toItem(ProductBundle bundle, ProductBundleItemRequest request) {

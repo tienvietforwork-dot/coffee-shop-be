@@ -35,6 +35,11 @@ public abstract class AuditableEntity {
         this.delUser = currentUser();
     }
 
+    public void restore() {
+        this.delFlag = false;
+        this.delUser = null;
+    }
+
     @PrePersist
     protected void onCreate() {
         if (createdAt == null) createdAt = LocalDateTime.now();

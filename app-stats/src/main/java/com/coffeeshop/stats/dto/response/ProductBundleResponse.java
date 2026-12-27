@@ -13,6 +13,7 @@ public record ProductBundleResponse(Long id, String name, String description, Lo
                                     BigDecimal standalonePrice, BigDecimal savingAmount, Integer salesLimit, Integer perCustomerLimit,
                                     int soldQuantity, Integer remainingQuantity, boolean salesLimitReached,
                                     LocalDateTime startsAt, LocalDateTime endsAt, ProductBundleStatus status,
+                                    LocalDateTime freeStartsAt, LocalDateTime freeEndsAt, boolean freeNow,
                                     String statusReason,
                                     boolean scheduleConfigured, boolean schedulePublished, boolean availableNow,
                                     List<ProductBundleItemResponse> items) {
@@ -35,11 +36,12 @@ public record ProductBundleResponse(Long id, String name, String description, Lo
         }
         standalonePrice = standalonePrice.add(cheapestChoiceByGroup.values().stream()
                 .reduce(BigDecimal.ZERO, BigDecimal::add));
-        BigDecimal savingAmount = standalonePrice.subtract(bundle.getBundlePrice());
+        BigDecimal effectivePrice = bundle.effectivePrice(now);
+        BigDecimal savingAmount = standalonePrice.subtract(effectivePrice);
         return new ProductBundleResponse(bundle.getId(), bundle.getName(), bundle.getDescription(),
-                bundle.getImageId(), bundle.imageSrc(), bundle.getBundlePrice(), standalonePrice, savingAmount, bundle.getSalesLimit(), bundle.getPerCustomerLimit(),
+                bundle.getImageId(), bundle.imageSrc(), effectivePrice, standalonePrice, savingAmount, bundle.getSalesLimit(), bundle.getPerCustomerLimit(),
                 0, bundle.getSalesLimit(), false,
                 bundle.getStartsAt(), bundle.getEndsAt(),
-                bundle.getStatus(), bundle.getStatusReason(), false, false, bundle.isAvailableNow(now), items);
+                bundle.getStatus(), bundle.getFreeStartsAt(), bundle.getFreeEndsAt(), bundle.isFreeNow(now), bundle.getStatusReason(), false, false, bundle.isAvailableNow(now), items);
     }
 }

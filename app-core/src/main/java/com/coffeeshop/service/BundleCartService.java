@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.*;
 
 /** Database is shared with app-stats. Re-check bundle price, schedule and components at checkout. */
@@ -27,9 +28,19 @@ public class BundleCartService {
                              List<CartComponent> components, BigDecimal unitPrice, BigDecimal total) {}
     public record Purchase(Bundle bundle, int quantity, List<Long> selected, BigDecimal optionalUnitPrice, BigDecimal unitPrice,
                            List<PricingService.InputLine> lines) {}
+
+    static BigDecimal effectiveBundlePrice(BigDecimal price, LocalDateTime startsAt, LocalDateTime endsAt, LocalDateTime nowUtc) {
+        return startsAt != null && endsAt != null && !nowUtc.isBefore(startsAt) && nowUtc.isBefore(endsAt)
+                ? BigDecimal.ZERO : price;
+    }
+
     private Bundle active(long id) {
+        // app-stats persists LocalDateTime through Hibernate configured with UTC. JDBC reads the stored UTC wall time,
+        // so compare it with UTC here, then let the API continue presenting the configured Vietnam local time.
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
         List<Bundle> bs = jdbc.query("""
-                SELECT b.id,b.name,b.image_id,b.image_url,b.bundle_price,b.sales_limit
+                SELECT b.id,b.name,b.image_id,b.image_url,b.bundle_price,b.sales_limit,
+                       b.free_starts_at,b.free_ends_at
                   FROM product_bundles b
                  WHERE b.id=? AND b.del_flag=false AND b.status='ACTIVE'
                    AND (b.starts_at IS NULL OR b.starts_at<=timezone('Asia/Ho_Chi_Minh',now()))
@@ -59,7 +70,9 @@ public class BundleCartService {
                 (rs,n)-> {
                     Long imageId = rs.getObject(3, Long.class);
                     String imageUrl = imageId != null ? "/api/public/images/" + imageId : rs.getString(4);
-                    return new Bundle(rs.getLong(1),rs.getString(2),imageUrl,rs.getBigDecimal(5),rs.getObject(6,Integer.class),List.of());
+                    BigDecimal price = effectiveBundlePrice(rs.getBigDecimal(5),
+                            rs.getObject(7, LocalDateTime.class), rs.getObject(8, LocalDateTime.class), nowUtc);
+                    return new Bundle(rs.getLong(1),rs.getString(2),imageUrl,price,rs.getObject(6,Integer.class),List.of());
                 },id);
         if(bs.isEmpty()) throw new BadRequestException("Combo đã ngừng bán hoặc hết hạn");
         Bundle b=bs.get(0);
@@ -73,7 +86,7 @@ public class BundleCartService {
         BigDecimal standalone=parts.stream()
                 .map(p->p.price().multiply(BigDecimal.valueOf(p.quantity())))
                 .reduce(BigDecimal.ZERO,BigDecimal::add);
-        if(b.basePrice()==null || b.basePrice().signum()<=0 || b.basePrice().compareTo(standalone)>0)
+        if(b.basePrice()==null || b.basePrice().signum()<0 || b.basePrice().compareTo(standalone)>0)
             throw new BadRequestException("Giá combo không còn phù hợp với tổng giá lẻ các thành phần; vui lòng cập nhật combo");
         if (b.salesLimit() != null) {
             Integer sold = jdbc.queryForObject("SELECT COALESCE(SUM(s.quantity),0)::int FROM order_bundle_sales s JOIN orders o ON o.id=s.order_id WHERE s.bundle_id=? AND o.del_flag=false AND o.status NOT IN ('CANCELLED','REJECTED')", Integer.class, id);
