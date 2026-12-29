@@ -240,7 +240,8 @@ public class VoucherBundleService {
     public VoucherBundleResponse registerBundle(Long bundleId, VoucherBundleRegisterRequest request) {
         Authentication authentication = getCurrentAuthentication();
         String username = extractUsername(authentication);
-        // khóa gói để không bán quá số lượng / đăng ký trùng khi nhiều yêu cầu cùng lúc
+
+        // Khóa gói để tránh bán vượt quota khi nhiều yêu cầu cùng lúc
         VoucherBundle bundle = voucherBundleRepository.findByIdForUpdate(bundleId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy gói voucher"));
 
@@ -255,25 +256,42 @@ public class VoucherBundleService {
         }
 
         Customer customer = resolveCustomerForRegistration(authentication, username, request);
-        // xét nhóm của khách nhận gói, không phải của nhân viên đang thao tác
-        if (bundle.getCustomerGroupStatus() == CustomerGroupStatus.CUSTOMER_GROUP
-                && !customerGroupMemberRepository.findEligibleCustomerIdsByGroupId(bundle.getCustomerGroupId()).contains(customer.getId())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Khách hàng không thuộc đối tượng áp dụng của gói voucher này");
+        if (customer == null || customer.getId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không xác định được khách hàng nhận gói");
         }
+
+        // Xét nhóm của khách nhận gói, không phải của nhân viên đang thao tác
+        if (bundle.getCustomerGroupStatus() == CustomerGroupStatus.CUSTOMER_GROUP) {
+            Long groupId = bundle.getCustomerGroupId();
+            if (groupId == null
+                    || !customerGroupMemberRepository.findEligibleCustomerIdsByGroupId(groupId).contains(customer.getId())) {
+                throw new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "Khách hàng không thuộc đối tượng áp dụng của gói voucher này"
+                );
+            }
+        }
+
         boolean selfRegister = request == null || request.getCustomerId() == null;
         BigDecimal price = bundle.getPrice() != null ? bundle.getPrice() : BigDecimal.ZERO;
         if (selfRegister && price.signum() > 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Gói voucher này có phí, vui lòng thanh toán tại quầy để nhân viên đăng ký cho bạn");
-        }
-        if (selfRegister && voucherBundleRegistrationRepository.existsByVoucherBundleIdAndCustomerId(bundleId, customer.getId())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Bạn đã đăng ký gói voucher này rồi");
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Gói voucher này có phí, vui lòng thanh toán tại quầy để nhân viên đăng ký cho bạn"
+            );
         }
 
-        // khóa voucher theo thứ tự id để hai gói chung voucher không khóa chéo nhau
-        List<VoucherBundleItem> items = bundle.getVoucherBundleItems().stream()
+        if (voucherBundleRegistrationRepository.existsByVoucherBundleIdAndCustomerId(bundleId, customer.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Khách hàng đã đăng ký gói voucher này rồi");
+        }
+
+        // Khóa voucher theo thứ tự ID để tránh deadlock khi hai gói dùng chung voucher
+        List<VoucherBundleItem> items = (bundle.getVoucherBundleItems() == null ? List.<VoucherBundleItem>of() : bundle.getVoucherBundleItems())
+                .stream()
+                .filter(item -> item.getVoucher() != null && item.getVoucher().getId() != null)
                 .sorted(Comparator.comparing(item -> item.getVoucher().getId()))
                 .toList();
+
         if (items.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Gói voucher chưa có voucher thành phần");
         }
@@ -284,32 +302,41 @@ public class VoucherBundleService {
 
         for (VoucherBundleItem item : items) {
             Long qtyPerBundle = item.getQuantityPerBundle();
-            if (item.getVoucher() == null || item.getVoucher().getId() == null || qtyPerBundle == null || qtyPerBundle <= 0) {
+            if (qtyPerBundle == null || qtyPerBundle <= 0) {
                 continue;
             }
             if (qtyPerBundle > Integer.MAX_VALUE) {
-                throw new BadRequestException("Số lượng voucher trong gói vượt giới hạn");
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng voucher trong gói vượt giới hạn");
             }
 
             Long voucherId = item.getVoucher().getId();
             Voucher voucher = voucherRepository.findByIdForUpdate(voucherId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy voucher #" + voucherId));
 
-            if (voucher.getStatus() != PromotionStatus.ACTIVE
-                    || now.isBefore(voucher.getStartDate()) || !now.isBefore(voucher.getEndDate())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Voucher " + voucher.getCode() + " trong gói hiện không phát hành");
+            boolean outsidePeriod =
+                    (voucher.getStartDate() != null && now.isBefore(voucher.getStartDate()))
+                            || (voucher.getEndDate() != null && !now.isBefore(voucher.getEndDate()));
+            if (voucher.getStatus() != PromotionStatus.ACTIVE || outsidePeriod) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Voucher " + voucher.getCode() + " trong gói hiện không phát hành"
+                );
             }
 
             int issueCount = qtyPerBundle.intValue();
             long occupiedSlots = voucherDetailRepository.countTakenSlots(voucherId, now);
-            long maxVoucherQty = voucher.getMaxQuantity() == null ? Integer.MAX_VALUE : voucher.getMaxQuantity();
-            if (issueCount > maxVoucherQty - occupiedSlots) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Voucher " + voucher.getCode() + " không đủ quota để cấp gói");
+            long maxVoucherQty = voucher.getMaxQuantity() == null ? Long.MAX_VALUE : voucher.getMaxQuantity();
+            if (occupiedSlots > maxVoucherQty || issueCount > maxVoucherQty - occupiedSlots) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Voucher " + voucher.getCode() + " không đủ quota để cấp gói"
+                );
             }
 
-            long newQuantity = (voucher.getQuantity() == null ? 0L : voucher.getQuantity()) + issueCount;
+            long currentVoucherQty = voucher.getQuantity() == null ? 0L : voucher.getQuantity();
+            long newQuantity = currentVoucherQty + issueCount;
             if (newQuantity > Integer.MAX_VALUE) {
-                throw new BadRequestException("Tổng số voucher đã phát vượt quá giới hạn lưu trữ");
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tổng số voucher đã phát vượt quá giới hạn lưu trữ");
             }
 
             Integer effectiveValidDays = bundleValidDays != null ? bundleValidDays : voucher.getValidDays();
@@ -331,7 +358,7 @@ public class VoucherBundleService {
         }
 
         if (detailsToSave.isEmpty()) {
-            throw new BadRequestException("Không có voucher hợp lệ để cấp cho gói");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không có voucher hợp lệ để cấp cho gói");
         }
 
         voucherDetailRepository.saveAll(detailsToSave);
@@ -341,9 +368,12 @@ public class VoucherBundleService {
                 .price(price)
                 .registeredAt(now)
                 .build());
+
         bundle.setQuantity(currentBundleQty + 1);
-        return new VoucherBundleResponse(voucherBundleRepository.save(bundle));
+        VoucherBundle savedBundle = voucherBundleRepository.saveAndFlush(bundle);
+        return new VoucherBundleResponse(savedBundle);
     }
+
 
     private Customer resolveCustomerForRegistration(
             Authentication authentication,

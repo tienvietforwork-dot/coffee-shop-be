@@ -50,4 +50,21 @@ public interface VoucherDetailRepository extends JpaRepository<VoucherDetail, Lo
     Page<VoucherDetail> findAllByOrderByIssuedAtDesc(Pageable pageable);
 
     Page<VoucherDetail> findByVoucher_IdOrderByIssuedAtDesc(Long voucherId, Pageable pageable);
+
+    @Query("""
+        SELECT COUNT(vd)
+        FROM VoucherDetail vd
+        WHERE vd.customer.id = :customerId
+          AND vd.voucherSourceType = com.coffeeshop.promotions.entity.enums.VoucherSourceType.MINI_GAME
+          AND vd.voucher.id IN (
+              SELECT DISTINCT item.voucher.id
+              FROM MiniGameItem item
+              WHERE item.miniGame.id = :miniGameId
+                AND item.voucher IS NOT NULL
+          )
+        """)
+    long countIssuedMiniGameVouchersByCustomer(
+            @Param("miniGameId") Long miniGameId,
+            @Param("customerId") Long customerId
+    );
 }

@@ -37,8 +37,10 @@ public class SecurityConfig {
                                 "/actuator/health", "/actuator/health/**",
                                 "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html"
                         ).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/vouchers/voucher-templates/available").authenticated()
-                        .requestMatchers(HttpMethod.POST, "/api/vouchers/voucher-templates/*/redeem").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/quests/mini-games/available").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/quests/mini-games/*/play").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/quests/available").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/quests/*/redeem").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/vouchers/voucher-bundles/available").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/vouchers/voucher-bundles/*/register").authenticated()
                         .requestMatchers("/api/vouchers/**").hasAnyAuthority("ROLE_ADMIN", "vouchers")

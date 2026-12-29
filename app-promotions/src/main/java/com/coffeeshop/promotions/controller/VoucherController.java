@@ -78,7 +78,7 @@ public class VoucherController {
                 startDate,
                 endDate
         ));
-        return excel.download("danh-sach-voucher");
+        return excel.download("danh-sach-voucher" );
     }
 
 
