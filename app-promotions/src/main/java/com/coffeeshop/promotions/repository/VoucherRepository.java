@@ -42,4 +42,5 @@ public interface VoucherRepository extends JpaRepository<Voucher, Long> {
     boolean existsActiveByVoucherId(@Param("voucherId") Long voucherId);
 
 
+
 }

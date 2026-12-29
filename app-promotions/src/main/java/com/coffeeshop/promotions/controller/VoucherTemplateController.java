@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/vouchers/voucher-templates")
+@RequestMapping("/api/quests")
 @RequiredArgsConstructor
 public class VoucherTemplateController {
 

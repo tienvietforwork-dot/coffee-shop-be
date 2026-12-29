@@ -1,5 +1,6 @@
 package com.coffeeshop.promotions.entity;
 
+import com.coffeeshop.promotions.entity.enums.AutoActivationStatus;
 import com.coffeeshop.promotions.entity.enums.PromotionScope;
 import com.coffeeshop.promotions.entity.enums.PromotionStatus;
 import com.coffeeshop.promotions.entity.enums.PromotionType;
@@ -28,6 +29,9 @@ public class Promotion extends BaseEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "code", nullable = false, length = 50)
+    private String code;
+
     @Column(name = "name", nullable = false, length = 150)
     private String name;
 
@@ -45,8 +49,17 @@ public class Promotion extends BaseEntity {
     @Column(name = "discount_percent", precision = 12, scale = 2)
     private BigDecimal discountPercent;
 
+    @Column(name = "quantity", nullable = false)
+    private int quantity;
+
+    @Column(name = "max_quantity", nullable = false)
+    private int maxQuantity;
+
     @Column(name = "min_order_amount", precision = 12, scale = 2)
     private BigDecimal minOrderAmount;
+
+    @Column(name = "max_order_amount", precision = 12, scale = 2)
+    private BigDecimal maxOrderAmount;
 
     @Column(name = "start_date", nullable = false)
     private LocalDateTime startDate;
@@ -54,12 +67,13 @@ public class Promotion extends BaseEntity {
     @Column(name = "end_date", nullable = false)
     private LocalDateTime endDate;
 
-//    @Column(name = "promotions_discount_percent_check")
-//    private String promotionDiscountPercent;
-
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false)
     private PromotionStatus status;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "auto_activation_status", nullable = false)
+    private AutoActivationStatus autoActivationStatus;
 
     @OneToMany(mappedBy = "promotion", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @Builder.Default

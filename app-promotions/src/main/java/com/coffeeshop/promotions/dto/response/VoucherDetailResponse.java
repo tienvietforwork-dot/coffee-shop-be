@@ -1,8 +1,6 @@
 package com.coffeeshop.promotions.dto.response;
 
 import com.coffeeshop.promotions.entity.VoucherDetail;
-import com.coffeeshop.promotions.entity.enums.IncidentType;
-import com.coffeeshop.promotions.entity.enums.IndentSeverity;
 import com.coffeeshop.promotions.entity.enums.VoucherSourceType;
 import com.coffeeshop.promotions.entity.enums.VoucherStatus;
 import lombok.Data;
