@@ -101,7 +101,7 @@ public class CampaignService {
 
         if (request != null && request.getCode() != null && !request.getCode().isBlank()) {
             String normalizedCode = request.getCode().trim().toUpperCase(Locale.ROOT);
-            if (!normalizedCode.equals(campaign.getCode()) && campaignRepository.existsByCode(normalizedCode)) {
+            if (!normalizedCode.equals(campaign.getCode()) && campaignRepository.isCodeTaken(normalizedCode)) {
                 throw new IllegalArgumentException("Mã chiến dịch đã tồn tại: " + normalizedCode);
             }
             campaign.setCode(normalizedCode);
@@ -336,7 +336,7 @@ public class CampaignService {
             if (normalized.length() > 50) {
                 throw new IllegalArgumentException("Mã chiến dịch không được vượt quá 50 ký tự");
             }
-            if (campaignRepository.existsByCode(normalized)) {
+            if (campaignRepository.isCodeTaken(normalized)) {
                 throw new IllegalArgumentException("Mã chiến dịch đã tồn tại: " + normalized);
             }
             return normalized;
@@ -346,7 +346,7 @@ public class CampaignService {
         String candidate;
         do {
             candidate = String.format("CMP_%03d", nextSeq++);
-        } while (campaignRepository.existsByCode(candidate));
+        } while (campaignRepository.isCodeTaken(candidate));
         return candidate;
     }
 
