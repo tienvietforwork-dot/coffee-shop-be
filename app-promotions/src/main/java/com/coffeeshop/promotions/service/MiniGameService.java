@@ -517,8 +517,8 @@ public class MiniGameService {
         if (maxPlaysPerUser == null) {
             return 1L;
         }
-        if (maxPlaysPerUser < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "maxPlaysPerUser phải >= 0");
+        if (maxPlaysPerUser < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Giới hạn lượt chơi mỗi người phải từ 1 trở lên");
         }
         return maxPlaysPerUser;
     }
@@ -565,8 +565,8 @@ public class MiniGameService {
         if (qty < 0 || qty > req.getMaxQuantity()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "quantity không hợp lệ so với maxQuantity");
         }
-        if (req.getMaxPlaysPerUser() != null && req.getMaxPlaysPerUser() < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "maxPlaysPerUser phải >= 0");
+        if (req.getMaxPlaysPerUser() != null && req.getMaxPlaysPerUser() < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Giới hạn lượt chơi mỗi người phải từ 1 trở lên");
         }
     }
 
