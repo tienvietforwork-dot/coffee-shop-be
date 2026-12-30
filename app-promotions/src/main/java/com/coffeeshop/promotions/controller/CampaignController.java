@@ -1,6 +1,7 @@
 package com.coffeeshop.promotions.controller;
 
 import com.coffeeshop.promotions.dto.request.CampaignRequest;
+import com.coffeeshop.promotions.dto.response.ActiveCampaignResponse;
 import com.coffeeshop.promotions.dto.response.CampaignResponse;
 import com.coffeeshop.promotions.entity.enums.PromotionStatus;
 import com.coffeeshop.promotions.service.CampaignService;
@@ -25,6 +26,12 @@ public class CampaignController {
     @GetMapping
     public ResponseEntity<List<CampaignResponse>> getAll() {
         return ResponseEntity.ok(campaignService.getAll());
+    }
+
+    /** Trang chủ của khách: chỉ chiến dịch đang chạy. */
+    @GetMapping("/active")
+    public ResponseEntity<List<ActiveCampaignResponse>> getActive() {
+        return ResponseEntity.ok(campaignService.getActive());
     }
 
     @GetMapping("/{id}")

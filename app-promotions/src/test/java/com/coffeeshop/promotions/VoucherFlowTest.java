@@ -222,13 +222,34 @@ public class VoucherFlowTest {
                 .containsEntry("message", "Không tìm thấy voucher detail");
         assertThat(call("/api/vouchers/99999/end", "")).containsEntry("status", 404)
                 .containsEntry("message", "Không tìm thấy voucher: 99999");
-        assertThat(call("/api/vouchers/voucher-templates/99999/activate", "")).containsEntry("status", 400);
+        assertThat(call("/api/quests/99999/activate", "")).containsEntry("status", 404)
+                .containsEntry("message", "Không tìm thấy mẫu nhiệm vụ: 99999");
         assertThat((String) call("/api/vouchers", "{}").get("message")).contains("Tên voucher không được để trống");
         assertThat(call("/api/vouchers", "{\"discountType\":\"SAI\"}")).containsEntry("status", 400)
                 .containsEntry("message", "Dữ liệu gửi lên không đúng định dạng");
     }
 
+    /** Khách chưa đăng nhập xem được chiến dịch đang chạy, nhưng không xem được danh sách quản trị. */
+    @Test
+    void guestsSeeOnlyRunningCampaigns() {
+        campaign("CP_RUN", "ACTIVE", now.minusDays(1), now.plusDays(1));
+        campaign("CP_DRAFT", "DRAFT", now.minusDays(1), now.plusDays(1));
+        campaign("CP_LATER", "ACTIVE", now.plusDays(1), now.plusDays(2));
+
+        ResponseEntity<List> res = http.getForEntity("/api/campaigns/active", List.class);
+        assertThat(res.getStatusCode().value()).isEqualTo(200);
+        assertThat(res.getBody()).extracting(c -> ((Map<?, ?>) c).get("code")).containsExactly("CP_RUN");
+
+        assertThat(http.getForEntity("/api/campaigns", String.class).getStatusCode().value()).isEqualTo(401);
+        assertThat(http.getForEntity("/api/quests/mini-games/available", String.class).getStatusCode().value()).isEqualTo(401);
+    }
+
     // --- helpers
+
+    private void campaign(String code, String status, LocalDateTime from, LocalDateTime to) {
+        jdbc.update("insert into campaigns(code,name,status,start_date,end_date,auto_activation_status,del_flag,created_at,updated_at,created_by,updated_by) "
+                + "values(?,?,?,?,?,'DISABLED',false,?,?,'test','test')", code, code, status, from, to, now, now);
+    }
 
     private long customer() {
         jdbc.update("insert into customers(full_name,phone,loyalty_points,registered_at,del_flag) values('Khách',?,0,?,false)",
