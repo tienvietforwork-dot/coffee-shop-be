@@ -2,6 +2,7 @@ package com.coffeeshop.promotions.service;
 
 import com.coffeeshop.promotions.dto.request.CampaignItemRequest;
 import com.coffeeshop.promotions.dto.request.CampaignRequest;
+import com.coffeeshop.promotions.dto.response.ActiveCampaignResponse;
 import com.coffeeshop.promotions.dto.response.CampaignResponse;
 import com.coffeeshop.promotions.entity.Campaign;
 import com.coffeeshop.promotions.entity.CampaignItem;
@@ -57,6 +58,17 @@ public class CampaignService {
                         .comparingInt((Campaign c) -> getStatusPriority(c.getStatus()))
                         .thenComparing(Campaign::getId, Comparator.nullsLast(Comparator.reverseOrder())))
                 .map(CampaignResponse::new)
+                .toList();
+    }
+
+    /** Chiến dịch ACTIVE và đang trong thời gian áp dụng, sắp kết thúc trước lên đầu. */
+    @Transactional(readOnly = true)
+    public List<ActiveCampaignResponse> getActive() {
+        LocalDateTime now = LocalDateTime.now(APP_ZONE);
+        return campaignRepository.findByStatusIn(List.of(PromotionStatus.ACTIVE)).stream()
+                .filter(c -> !now.isBefore(c.getStartDate()) && !now.isAfter(c.getEndDate()))
+                .sorted(Comparator.comparing(Campaign::getEndDate).thenComparing(Campaign::getId))
+                .map(ActiveCampaignResponse::of)
                 .toList();
     }
 

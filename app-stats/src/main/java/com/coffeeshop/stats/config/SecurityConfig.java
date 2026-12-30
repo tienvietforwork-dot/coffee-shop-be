@@ -43,6 +43,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/public/merchandising/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/public/merchandising/cross-sell/events",
                                 "/api/public/merchandising/upsell/events",
+                                "/api/public/merchandising/placements/events",
                                 "/api/public/merchandising/recommendation/events").permitAll()
                         .requestMatchers("/api/product-placement/**")
                         .hasAnyAuthority("ROLE_ADMIN", "menu")

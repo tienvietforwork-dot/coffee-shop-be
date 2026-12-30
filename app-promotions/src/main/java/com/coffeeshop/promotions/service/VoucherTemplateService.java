@@ -467,6 +467,6 @@ public class VoucherTemplateService {
 
     private VoucherTemplates findVoucherTemplateById(Long id) {
         return voucherTemplateRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Voucher Templates not found with id: " + id));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy mẫu nhiệm vụ: " + id));
     }
 }
